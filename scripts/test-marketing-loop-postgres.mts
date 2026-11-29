@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {prisma} from '../src/lib/prisma.ts'
 import {ensureMarketingLoopSchema} from '../src/lib/marketing-loop/schema.ts'
-import {activateMarketingChannel,resolveMarketingChannel,loopAccess} from '../src/lib/marketing-loop/channel.ts'
+import {activateMarketingChannel,resolveMarketingChannel,loopAccess,marketingPolicyView} from '../src/lib/marketing-loop/channel.ts'
 import {scanMarketingChannel} from '../src/lib/marketing-loop/worker.ts'
 import {publishJobMessage,enqueueMarketingSearch} from '../src/lib/marketing-loop/collection.ts'
 import {readBrandUnderstanding,saveBrandUnderstanding} from '../src/lib/ai-native/brand-understanding-store.ts'
@@ -47,6 +47,10 @@ try{
  await saveBrandUnderstanding({brandId:brand,userId:user,taskId:randomUUID(),goal:direction,expectedRevision:after.revision,patch:{plans:[{month:'2026-12',content:direction,quote:direction,status:'decided'}]}})
  const jobs=await Promise.all([enqueueMarketingSearch(user,brand,'2026-12','explicit'),enqueueMarketingSearch(user,brand,'2026-12','watch')]);assert.equal(jobs[0].id,jobs[1].id)
  assert.equal((await prisma.$queryRawUnsafe('SELECT count(*)::int AS n FROM amc_marketing_job WHERE brand_id=$1',brand) as any[])[0].n,1)
+ await prisma.$executeRawUnsafe("INSERT INTO amc_marketing_job(id,user_id,brand_id,month,revision,kind,status,error) VALUES($1,$2,$3,'2026-12',$4,'search','blocked','discovery_daily_limit')",'old-'+brand,user,brand,before)
+ const historyView=await resolveMarketingChannel(user,brand),currentView=marketingPolicyView(historyView)
+ assert.equal(historyView.jobs.length,2);assert.equal(currentView.jobs.length,1);assert.equal(currentView.jobs[0].id,jobs[0].id);assert.equal(Object.hasOwn(currentView,'messages'),false)
+
  await prisma.user.update({where:{id:user},data:{status:'DISABLED'}})
  await assert.rejects(()=>resolveMarketingChannel(user,brand),/not_found/)
  console.log('marketing loop real PostgreSQL: concurrent reminder dedupe, schedule, retry caps, intent, latest-chat navigation, isolation, replay, stale revision and revocation passed')
