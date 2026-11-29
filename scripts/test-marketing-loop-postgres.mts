@@ -36,7 +36,7 @@ try{
  await assert.rejects(()=>resolveMarketingChannel(outsider,brand,notice.id),/not_found/)
  const delayed=await configureMarketingLoop(user,brand,{action:'snooze',hours:24},'明天再提醒','snooze-test');assert.equal(delayed.policy.timeZone,'Asia/Singapore');assert(delayed.policy.snoozeUntilLocal);assert.equal((await prisma.$queryRawUnsafe('SELECT max(attempts)::int AS n FROM amc_marketing_issue WHERE brand_id=$1',brand) as any[])[0].n,0)
  const input={action:'disable_reminders'},r=await configureMarketingLoop(user,brand,input,'关闭主动提醒','test-request')
- assert.equal(r.policy.reminders,false);assert.deepEqual(await configureMarketingLoop(user,brand,input,'关闭主动提醒','test-request'),r)
+ assert.equal(r.policy.reminders,false);assert.equal('messages' in r,false);assert.deepEqual(await configureMarketingLoop(user,brand,input,'关闭主动提醒','test-request'),r)
  let current=await readBrandUnderstanding(brand)
  const before=current.revision
  await saveBrandUnderstanding({brandId:brand,userId:user,taskId:randomUUID(),goal:'我们的主推产品是火锅。',expectedRevision:before,patch:{entries:[{key:'product',kind:'fact',scope:'brand',quote:'我们的主推产品是火锅。'}]}})

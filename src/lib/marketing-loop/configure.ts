@@ -2,7 +2,7 @@ import {prisma} from '../prisma'
 import {scanMarketingChannel} from './worker'
 import {discoveryCall} from './client'
 import {readBrandUnderstanding} from '../ai-native/brand-understanding-store'
-import {activateMarketingChannel,loopAccess,resolveMarketingChannel,loopId} from './channel'
+import {activateMarketingChannel,loopAccess,resolveMarketingChannel,loopId,marketingPolicyView} from './channel'
 import {enqueueMarketingSearch} from './collection'
 export const loopActions=['enable_reminders','disable_reminders','snooze','resume','enable_search','disable_search','close_topic','collect','remind_now'] as const
 export function validateLoopIntent(goal:string,input:any){
@@ -37,7 +37,7 @@ async function applyMarketingLoop(userId:string,brandId:string,input:any,goal:st
   for(const j of pending)if(j.content_job_id)try{await discoveryCall('cancel',{userId,brandId,id:j.content_job_id})}catch{ /* Persisted backend authorization also fences new external calls. */ }
  }
  else await prisma.$executeRawUnsafe('UPDATE amc_marketing_channel SET reminders=$3,snooze_until=NULL,updated_at=now() WHERE user_id=$1 AND brand_id=$2',userId,brandId,action!=='disable_reminders')
- return {verified:true,...await resolveMarketingChannel(userId,brandId)}
+ return {verified:true,...marketingPolicyView(await resolveMarketingChannel(userId,brandId))}
 }
 
 export async function configureMarketingLoop(userId:string,brandId:string,input:any,goal:string,requestKey:string){
