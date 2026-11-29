@@ -39,7 +39,7 @@ export async function resolveMarketingChannel(userId:string,brandId:string,notic
  const pref=(await db.$queryRawUnsafe('SELECT timezone FROM amc_push_preferences WHERE user_id=$1',userId))[0]
  const timeZone=pref?.timezone||brand?.timezone||'Asia/Singapore'
  const snoozeUntilLocal=channel.snooze_until?new Intl.DateTimeFormat('sv-SE',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(channel.snooze_until)):null
- return {conversationId:channel.conversation_id,policy:{reminders:channel.reminders,continuousSearch:channel.continuous_search,month:channel.month,snoozeUntil:channel.snooze_until,snoozeUntilLocal,timeZone,deliveryNote:'Snooze is the earliest allowed reminder time, not a scheduled send. Respect quiet hours and unresolved topics; use snoozeUntilLocal exactly with timeZone, never relabel UTC as local.'},messages,issues,jobs}
+ return {briefRevision:current.revision,conversationId:channel.conversation_id,policy:{reminders:channel.reminders,continuousSearch:channel.continuous_search,month:channel.month,snoozeUntil:channel.snooze_until,snoozeUntilLocal,timeZone,deliveryNote:'Snooze is the earliest allowed reminder time, not a scheduled send. Respect quiet hours and unresolved topics; use snoozeUntilLocal exactly with timeZone, never relabel UTC as local.'},messages,issues,jobs}
 }
 /** Persist the assistant question and Inbox entry atomically; cards contain navigation only. */
 export async function appendMarketingMessage(tx:any,input:{userId:string;brandId:string;conversationId:string;key:string;text:string;title:string;notify?:boolean}){
@@ -50,4 +50,4 @@ export async function appendMarketingMessage(tx:any,input:{userId:string;brandId
 }
 
 /** Model-facing workflow state excludes the raw conversation transcript. */
-export function marketingPolicyView(value:any){return {conversationId:value.conversationId,policy:value.policy,issues:value.issues,jobs:value.jobs}}
+export function marketingPolicyView(value:any){return {briefRevision:value.briefRevision,conversationId:value.conversationId,policy:value.policy,issues:value.issues,jobs:value.jobs.filter((job:any)=>job.revision===value.briefRevision)}}
