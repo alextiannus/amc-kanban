@@ -48,3 +48,6 @@ export async function appendMarketingMessage(tx:any,input:{userId:string;brandId
  if(input.notify!==false)await tx.notification.upsert({where:{id},update:{},create:{id,userId:input.userId,brandId:input.brandId,type:'MARKETING_REMINDER',title:input.title,message:'有新的策划进展，回到最新对话继续。',actionUrl:`/dashboard?brandId=${encodeURIComponent(input.brandId)}&action=marketing_chat&noticeId=${id}`}})
  return id
 }
+
+/** Model-facing workflow state excludes the raw conversation transcript. */
+export function marketingPolicyView(value:any){return {conversationId:value.conversationId,policy:value.policy,issues:value.issues,jobs:value.jobs}}
