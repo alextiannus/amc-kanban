@@ -65,6 +65,6 @@ export async function publishJobMessage(job:any,event:string,text:string){
  const active=(await tx.$queryRawUnsafe('SELECT status FROM amc_marketing_job WHERE id=$1 FOR UPDATE',job.id))[0];if(active&&['cancelled','stale'].includes(active.status))return
  const channel=(await tx.$queryRawUnsafe('SELECT * FROM amc_marketing_channel WHERE user_id=$1 AND brand_id=$2 FOR UPDATE',job.user_id,job.brand_id))[0];if(!channel)return
  await appendMarketingMessage(tx,{userId:job.user_id,brandId:job.brand_id,conversationId:channel.conversation_id,key:job.id+':'+event,text,title:'策划创意有新进展',notify:false})
- if(['matched','ready'].includes(event))await tx.$executeRawUnsafe(`INSERT INTO amc_marketing_issue(id,user_id,brand_id,topic,revision,question) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,loopId(job.id,event),job.user_id,job.brand_id,'result:'+job.id+':'+event,job.revision,'这项策划已有新进展，可在对话中查看真实匹配及素材缺口，并告诉我需要调整的方向。')})
+ if(['matched','ready'].includes(event))await tx.$executeRawUnsafe(`INSERT INTO amc_marketing_issue(id,user_id,brand_id,topic,revision,question) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,loopId(job.id,event),job.user_id,job.brand_id,'result:'+job.id+':'+event,job.revision,text.slice(0,6000))})
 }
 async function finishMarketingJob(job:any,result:any,text?:string){if(text)await publishJobMessage(job,'ready',text);await prisma.$executeRawUnsafe("UPDATE amc_marketing_job SET status='done',result=$2::jsonb,lease_until=NULL,updated_at=now() WHERE id=$1 AND status='matching'",job.id,JSON.stringify(result))}
