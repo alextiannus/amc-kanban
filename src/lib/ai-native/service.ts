@@ -1,3 +1,4 @@
+import {activateMarketingChannel,marketingMessages} from '../marketing-loop/channel'
 import {brandUnderstandingReceipt} from './brand-understanding-store'
 import {conversationFiles,planningDocument} from './chat-files'
 import {businessReceipts} from './business-receipt'
@@ -212,6 +213,7 @@ export async function createNativeTask(userId:string,brandId:string,body:any,aut
   if(row.request_key!==key){if(row.task_id)return publicTask(app,actor,row.task_id);throw nativeError('task_admission_pending_retry',503)}
   if((row.runtime_lane||'default')!==(host.lane||'default'))return createNativeTask(userId,brandId,body,automaticDaily,autopilotRunId,planningRequest)
   const receipt=await app.dispatcher.invoke('agent.work',{goal:intent.goal,requiredArtifacts:[intent.artifactPath],allowedTools:allowedTaskTools(tools,intent,AUTOPILOT_TOOLS)},{actor,callId:key})
+  if(intent.kind==='conversation'&&intent.conversationId)await activateMarketingChannel(userId,brandId,intent.conversationId)
   await pool.query('UPDATE amc_ai_requests SET task_id=$1 WHERE id=$2 AND (task_id IS NULL OR task_id=$1)',[receipt.id,row.id])
   const task=await publicTask(app,actor,receipt.id)
   wakeConversationWorker(app,host.lane==='conversation')
@@ -522,17 +524,21 @@ export async function nativeConversations(userId:string,brandId:string,id?:strin
   const existing=await (host.app.tasks as PublicTaskIndex).findRequest(actor,'agent.work',request.request_key)
   if(existing)await intentForTask(pool,host.app,actor,existing.id)
  }
+ await (await import('../marketing-loop/schema')).ensureMarketingLoopSchema()
  const session="COALESCE(intent->>'conversationId',intent->>'contextSessionId',task_id::text)"
  if(query!==undefined&&(typeof query!=='string'||query.length>100))throw nativeError('invalid_search')
  if(!id){
   const rows=(await pool.query(`SELECT ${session} AS id,(array_agg(intent->>'goal' ORDER BY created_at,id))[1] AS title,max(created_at) AS updated_at,count(*)::integer AS turns FROM amc_ai_requests WHERE scope_id=$1 AND subject_id=$2 AND intent->>'kind'='conversation' AND task_id IS NOT NULL GROUP BY ${session} ${query?"HAVING bool_or(position(lower($3) in lower(intent->>'goal'))>0)":''} ORDER BY max(created_at) DESC LIMIT 50`,[actor.scopeId,userId,...(query?[query]:[])])).rows
-  return {items:rows.map(r=>({id:r.id,title:r.title.slice(0,80),updatedAt:r.updated_at,turns:r.turns}))}
+  const proactive:any[]=await prisma.$queryRawUnsafe(`SELECT conversation_id::text AS id,(array_agg(text ORDER BY created_at,id))[1] AS title,max(created_at) AS updated_at,count(*)::int AS turns FROM amc_marketing_message WHERE user_id=$1 AND brand_id=$2 GROUP BY conversation_id ORDER BY max(created_at) DESC LIMIT 50`,userId,brandId)
+  const known=new Map(rows.map(r=>[r.id,r]));for(const r of proactive)if(!known.has(r.id)&&(!query||r.title.toLocaleLowerCase().includes(query.toLocaleLowerCase())))known.set(r.id,r)
+  return {items:[...known.values()].sort((a,b)=>new Date(b.updated_at).getTime()-new Date(a.updated_at).getTime()).slice(0,50).map(r=>({id:r.id,title:r.title.slice(0,80),updatedAt:r.updated_at,turns:r.turns}))}
  }
  if(!/^[0-9a-f-]{36}$/i.test(id))throw nativeError('invalid_conversation_id')
  let cursor:null|{date:string;id:string}=null
  if(before){try{cursor=JSON.parse(Buffer.from(before,'base64url').toString());if(!cursor||typeof cursor.date!=='string'||!Number.isFinite(Date.parse(cursor.date))||typeof cursor.id!=='string'||!/^[a-f0-9]{64}$/.test(cursor.id))throw Error()}catch{throw nativeError('invalid_cursor')}}
  const rows=(await pool.query(`SELECT id,task_id,intent,created_at,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_date FROM amc_ai_requests WHERE scope_id=$1 AND subject_id=$2 AND intent->>'kind'='conversation' AND ${session}=$3 AND task_id IS NOT NULL ${cursor?'AND (created_at,id)<($4::timestamptz,$5)':''} ORDER BY created_at DESC,id DESC LIMIT 11`,[actor.scopeId,userId,id,...(cursor?[cursor.date,cursor.id]:[])])).rows
- if(!rows.length&&!before)throw nativeError('conversation_not_found',404)
+ const assistantMessages=before?[]:await marketingMessages(userId,brandId,id)
+ if(!rows.length&&!before&&!assistantMessages.length)throw nativeError('conversation_not_found',404)
  const page=rows.slice(0,10),items=[]
  for(const row of page.reverse()){
   const task=await readNativeTaskStatus(userId,brandId,row.task_id)
@@ -540,7 +546,7 @@ export async function nativeConversations(userId:string,brandId:string,id?:strin
   items.push({taskId:row.task_id,body:{...body,autoSavePlanning},task,createdAt:row.created_at})
  }
  const last=page[0]
- return {id,items,nextCursor:rows.length>10?Buffer.from(JSON.stringify({date:last.cursor_date,id:last.id})).toString('base64url'):null}
+ return {id,items,assistantMessages,nextCursor:rows.length>10?Buffer.from(JSON.stringify({date:last.cursor_date,id:last.id})).toString('base64url'):null}
 }
 export async function strategyVersions(userId:string,brandId:string){
  await authorizedHost(userId,brandId)

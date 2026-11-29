@@ -27,6 +27,8 @@ export async function register() {
     startDailyPublishingWorker()
     const { startBackgroundNoticeWorker } = await import('./lib/notification/background')
     await startBackgroundNoticeWorker()
+    const {startMarketingLoopWorker}=await import('./lib/marketing-loop/worker')
+    await startMarketingLoopWorker()
     const { startPlatformWorker } = await import('./lib/platform-ai/worker')
     startPlatformWorker()
     const { startAutopilotWorker } = await import('./lib/ai-native/autopilot')
