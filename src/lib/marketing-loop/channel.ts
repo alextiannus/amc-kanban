@@ -36,7 +36,10 @@ export async function resolveMarketingChannel(userId:string,brandId:string,notic
  if(noticeId)await db.$transaction(async(tx:any)=>{await appendMarketingMessage(tx,{userId,brandId,conversationId:channel.conversation_id,key:'notice-open:'+noticeId+':'+channel.conversation_id,title:'继续当前策划',text:issues.length?'回到当前策划。需要继续的事项：\n'+issues.slice(0,3).map((i,n)=>`${n+1}. ${i.question}`).join('\n'):'此前提醒已按最新理解更新，无需重复回答旧问题。我们可以在这里继续当前策划。',notify:false})})
  const messages=await marketingMessages(userId,brandId,channel.conversation_id,db)
  const jobs=await db.$queryRawUnsafe(`SELECT id,status,month,revision,error,content_job_id AS "contentJobId",updated_at AS "updatedAt" FROM amc_marketing_job WHERE user_id=$1 AND brand_id=$2 ORDER BY created_at DESC LIMIT 10`,userId,brandId)
- return {conversationId:channel.conversation_id,policy:{reminders:channel.reminders,continuousSearch:channel.continuous_search,month:channel.month,snoozeUntil:channel.snooze_until},messages,issues,jobs}
+ const pref=(await db.$queryRawUnsafe('SELECT timezone FROM amc_push_preferences WHERE user_id=$1',userId))[0]
+ const timeZone=pref?.timezone||brand?.timezone||'Asia/Singapore'
+ const snoozeUntilLocal=channel.snooze_until?new Intl.DateTimeFormat('sv-SE',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(channel.snooze_until)):null
+ return {conversationId:channel.conversation_id,policy:{reminders:channel.reminders,continuousSearch:channel.continuous_search,month:channel.month,snoozeUntil:channel.snooze_until,snoozeUntilLocal,timeZone,deliveryNote:'Snooze is the earliest allowed reminder time, not a scheduled send. Respect quiet hours and unresolved topics; use snoozeUntilLocal exactly with timeZone, never relabel UTC as local.'},messages,issues,jobs}
 }
 /** Persist the assistant question and Inbox entry atomically; cards contain navigation only. */
 export async function appendMarketingMessage(tx:any,input:{userId:string;brandId:string;conversationId:string;key:string;text:string;title:string;notify?:boolean}){

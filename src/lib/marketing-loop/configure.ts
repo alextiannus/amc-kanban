@@ -26,7 +26,11 @@ async function applyMarketingLoop(userId:string,brandId:string,input:any,goal:st
   if(typeof input.topic!=='string'||!(await prisma.$queryRawUnsafe("SELECT id FROM amc_marketing_issue WHERE user_id=$1 AND brand_id=$2 AND topic=$3 AND state='open'",userId,brandId,input.topic) as any[]).length)throw Error('open_marketing_topic_required')
   await prisma.$executeRawUnsafe("UPDATE amc_marketing_channel SET closed_topics=array_append(closed_topics,$3) WHERE user_id=$1 AND brand_id=$2 AND NOT($3=ANY(closed_topics))",userId,brandId,input.topic)
   await prisma.$executeRawUnsafe("UPDATE amc_marketing_issue SET state='closed' WHERE user_id=$1 AND brand_id=$2 AND topic=$3",userId,brandId,input.topic)
- }else if(action==='snooze')await prisma.$executeRawUnsafe('UPDATE amc_marketing_channel SET snooze_until=$3,updated_at=now() WHERE user_id=$1 AND brand_id=$2',userId,brandId,new Date(Date.now()+(input.hours||24)*3600000))
+ }else if(action==='snooze')await prisma.$transaction(async(tx:any)=>{
+  await tx.$executeRawUnsafe('UPDATE amc_marketing_channel SET snooze_until=$3,updated_at=now() WHERE user_id=$1 AND brand_id=$2',userId,brandId,new Date(Date.now()+(input.hours||24)*3600000))
+  // The user's explicit re-engagement rearms unresolved topics; automatic retries remain bounded.
+  await tx.$executeRawUnsafe("UPDATE amc_marketing_issue SET attempts=0,notified_at=NULL WHERE user_id=$1 AND brand_id=$2 AND state='open'",userId,brandId)
+ })
  else if(action==='disable_search'){
   await prisma.$executeRawUnsafe('UPDATE amc_marketing_channel SET continuous_search=false,updated_at=now() WHERE user_id=$1 AND brand_id=$2',userId,brandId)
   const pending:any[]=await prisma.$queryRawUnsafe("UPDATE amc_marketing_job SET status='cancelled',error='search_disabled' WHERE user_id=$1 AND brand_id=$2 AND status IN ('queued','matching','awaiting_review') RETURNING content_job_id",userId,brandId)
