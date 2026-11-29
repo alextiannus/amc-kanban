@@ -48,6 +48,7 @@ async function readSource(w:Watch,db:any){
  const rows=await db.$queryRawUnsafe(`SELECT runtime_lane,intent,planning_result FROM amc_iaic.amc_ai_requests WHERE task_id=$1::uuid AND subject_id=$2 AND intent->>'brandId'=$3`,w.task_id,w.user_id,w.brand_id)
  const row=rows[0];if(!row)return {value:null,url:base+'&action=ai_task'}
  const conversation=row.intent.conversationId?'&conversationId='+encodeURIComponent(row.intent.conversationId):''
+ const taskUrl=row.intent.kind==='conversation'?base+'&action=marketing_chat':base+'&action=ai_task&taskId='+w.task_id+conversation
  const schema=row.runtime_lane==='conversation'?'amc_iaic_conversation':'amc_iaic'
  const state=(await db.$queryRawUnsafe(`SELECT status,waiting_reason,updated_at,result FROM ${schema}.iaic_tasks WHERE id=$1::uuid AND erp_user=$2`,w.task_id,w.user_id))[0]
  const durationMs=state?new Date(state.updated_at).getTime()-new Date(w.created_at).getTime():0
@@ -57,9 +58,9 @@ async function readSource(w:Watch,db:any){
   const result=await readNativeTask(w.user_id,w.brand_id,w.task_id)
   resultReady=!!(result.report||result.artifact||result.candidate||('recommendations' in result&&result.recommendations))
   if(row.intent.autoSavePlanning&&result.planningSave?.state==='retry')return {value:{status:'running'},url:base+'&action=ai_task'}
-  if(result.planningSave?.state==='conflict')return {value:{status:'waiting',waitingReason:'input'},url:base+'&action=ai_task&taskId='+w.task_id+conversation}
+  if(result.planningSave?.state==='conflict')return {value:{status:'waiting',waitingReason:'input'},url:taskUrl}
  }
- return {value:state?{status:state.status,waitingReason:state.waiting_reason,durationMs,resultReady}:null,url:base+'&action=ai_task&taskId='+w.task_id+conversation}
+ return {value:state?{status:state.status,waitingReason:state.waiting_reason,durationMs,resultReady}:null,url:taskUrl}
 }
 /** Kept separate for transaction/idempotency regression testing. */
 export async function settleBackgroundNotice(db:any,w:Watch,outcome:Outcome,url:string){
