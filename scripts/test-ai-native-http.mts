@@ -18,3 +18,12 @@ assert.equal(result.status,202);assert.equal(result.headers.get('cache-control')
 const failed=await mod.exports.nativeHttp(request(),async()=>{throw Object.assign(new Error('private provider detail'),{code:'usage_reconciliation_required',statusCode:409})})
 assert.equal(failed.status,409);assert.deepEqual(await failed.json(),{error:'usage_reconciliation_required'})
 console.log('PASS: trusted owner, cross-origin rejection, body limits, admission status, no-store and redacted errors')
+// Exercise the mounted route with the real HTTP parser: Request bodies are single-use.
+const route={exports:{} as any};let activated:any
+const routeDeps:any={'@/lib/ai-native/http':mod.exports,'@/lib/marketing-loop/channel':{activateMarketingChannel:async(...args:any[])=>{activated=args},resolveMarketingChannel:async(userId:string,brandId:string)=>({userId,brandId,conversationId:activated?.[2]})}}
+new Function('require','module','exports',ts.transpileModule(readFileSync('src/app/api/brands/[id]/marketing-loop/route.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText)((name:string)=>routeDeps[name],route,route.exports)
+const channelId='12345678-1234-1234-1234-123456789abc',context={params:Promise.resolve({id:'flower'})}
+const activation=await route.exports.POST(request(JSON.stringify({action:'activate',conversationId:channelId})),context)
+assert.equal(activation.status,202);assert.deepEqual(activated,['trusted','flower',channelId]);assert.equal((await activation.json()).conversationId,channelId)
+activated=null;assert.equal((await route.exports.POST(request('{"action":"collect"}'),context)).status,422);assert.equal(activated,null)
+console.log('PASS mounted marketing-loop route consumes request once and activates only the real session owner')

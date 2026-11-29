@@ -4,7 +4,7 @@ import {prisma} from '../src/lib/prisma.ts'
 import {ensureMarketingLoopSchema} from '../src/lib/marketing-loop/schema.ts'
 import {activateMarketingChannel,resolveMarketingChannel,loopAccess} from '../src/lib/marketing-loop/channel.ts'
 import {scanMarketingChannel} from '../src/lib/marketing-loop/worker.ts'
-import {publishJobMessage} from '../src/lib/marketing-loop/collection.ts'
+import {publishJobMessage,enqueueMarketingSearch} from '../src/lib/marketing-loop/collection.ts'
 import {readBrandUnderstanding,saveBrandUnderstanding} from '../src/lib/ai-native/brand-understanding-store.ts'
 import {reminderDue,reminderWindow} from '../src/lib/marketing-loop/policy.ts'
 import {configureMarketingLoop,validateLoopIntent} from '../src/lib/marketing-loop/configure.ts'
@@ -42,6 +42,10 @@ try{
  await assert.rejects(()=>publishJobMessage({user_id:user,brand_id:brand,id:'old',revision:before},'ready','stale result'),/changed_read_again/)
  const after=await readBrandUnderstanding(brand);assert.equal(after.current.length,1)
  assert(!(await resolveMarketingChannel(user,brand)).messages.some((m:any)=>m.text==='stale result'))
+ const direction='2026-12确定以家庭聚餐为重点。'
+ await saveBrandUnderstanding({brandId:brand,userId:user,taskId:randomUUID(),goal:direction,expectedRevision:after.revision,patch:{plans:[{month:'2026-12',content:direction,quote:direction,status:'decided'}]}})
+ const jobs=await Promise.all([enqueueMarketingSearch(user,brand,'2026-12','explicit'),enqueueMarketingSearch(user,brand,'2026-12','watch')]);assert.equal(jobs[0].id,jobs[1].id)
+ assert.equal((await prisma.$queryRawUnsafe('SELECT count(*)::int AS n FROM amc_marketing_job WHERE brand_id=$1',brand) as any[])[0].n,1)
  await prisma.user.update({where:{id:user},data:{status:'DISABLED'}})
  await assert.rejects(()=>resolveMarketingChannel(user,brand),/not_found/)
  console.log('marketing loop real PostgreSQL: concurrent reminder dedupe, schedule, retry caps, intent, latest-chat navigation, isolation, replay, stale revision and revocation passed')
