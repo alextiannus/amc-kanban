@@ -11,14 +11,16 @@ export function sourceExcerpt(source:Record<string,any>){
   if(Buffer.byteLength(JSON.stringify(result))>180000)throw nativeError('library_evidence_too_large',502)
   return result
 }
-export async function brandLibrary(intent:DiscoveryIntent,facts:any,options:{boundedCompleteSources?:boolean}={}):Promise<LibrarySnapshot>{
+export async function brandLibrary(intent:DiscoveryIntent,facts:any,options:{boundedCompleteSources?:boolean;confirmedBrief?:{month:string;direction:string;current:any[];revision:string}}={}):Promise<LibrarySnapshot>{
   if(!facts)throw nativeError('brand_context_unavailable',404)
   if(intent.poolIdeaId){
     return poolIdeaLibrary(intent.brandId,intent.poolIdeaId,facts)
   }
   const disliked=new Set<string>(facts.dislikedSourceIds||[])
   const excluded=[...new Set([...disliked,...(intent.planningRequest?.excludeCreativeIds||[])])].slice(0,72)
-  const response=await matchPromotionStrategyCreativeCandidates({merchantId:intent.brandId,merchantName:facts.name,merchantCategory:facts.industry||'',market:facts.knowledge?.market||facts.location||undefined,promotionPointId:`amc-native-${intent.requestKey}`,promotionGoal:intent.goal,sellingPoint:JSON.stringify({description:facts.description,knowledge:facts.knowledge}).slice(0,6000),requestedCandidateCount:3,requirePersistedCreative:true,platforms:intent.planningRequest?[intent.planningRequest.platform]:['instagram','xiaohongshu','tiktok'],excludeCreativeIds:excluded,diversify:true})
+  const confirmed=options.confirmedBrief?JSON.stringify(options.confirmedBrief):null
+  if(confirmed&&Buffer.byteLength(confirmed)>24000)throw nativeError('confirmed_brief_too_large',409)
+  const response=await matchPromotionStrategyCreativeCandidates({merchantId:intent.brandId,merchantName:facts.name,merchantCategory:facts.industry||'',market:facts.knowledge?.market||facts.location||undefined,promotionPointId:`amc-native-${intent.requestKey}`,promotionGoal:intent.goal,sellingPoint:confirmed||JSON.stringify({description:facts.description,knowledge:facts.knowledge}).slice(0,6000),requestedCandidateCount:3,requirePersistedCreative:true,platforms:intent.planningRequest?[intent.planningRequest.platform]:['instagram','xiaohongshu','tiktok'],excludeCreativeIds:excluded,diversify:true})
   const seen=new Set<string>()
   const candidates=(response.creativeCandidates||[]).filter(c=>typeof c.inspirationCreativeId==='string'&&/^cre_[a-zA-Z0-9_-]+$/.test(c.inspirationCreativeId)&&!disliked.has(c.inspirationCreativeId)&&!seen.has(c.inspirationCreativeId)&&!!seen.add(c.inspirationCreativeId)).slice(0,3)
   const base={...(intent.planningRequest?{contextPortfolio:facts.creativePortfolio||[]}:{}),contentMatchRequestId:response.contentMatchRequestId,gaps:response.contentLibraryGaps||[],libraryVersions:response.libraryVersions||{},contextDigest:digest(facts)}

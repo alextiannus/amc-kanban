@@ -11,8 +11,15 @@ export async function enqueueMarketingSearch(userId:string,brandId:string,month:
  await authority(userId,brandId);await ensureMarketingLoopSchema();const current=await readBrandUnderstanding(brandId)
  if(current.unresolved.length||!current.current.length||!current.plans.some(p=>p.month===month&&p.status==='decided'))throw Object.assign(Error('confirmed_brand_direction_required'),{statusCode:409})
  const id='marketing-job-'+loopId(userId,brandId,month,current.revision,requestKey,once)
- await prisma.$executeRawUnsafe(`INSERT INTO amc_marketing_job(id,user_id,brand_id,month,revision,kind) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,id,userId,brandId,month,current.revision,once?'collect':'search')
- return {id,state:'queued',month,briefRevision:current.revision}
+ return prisma.$transaction(async(tx:any)=>{
+  await tx.$queryRawUnsafe('SELECT id FROM "Brand" WHERE id=$1 FOR UPDATE',brandId)
+  await loopAccess(userId,brandId,tx)
+  if((await readBrandUnderstanding(brandId,tx)).revision!==current.revision)throw Error('brand_understanding_changed_read_again')
+  const existing=(await tx.$queryRawUnsafe("SELECT id,status FROM amc_marketing_job WHERE user_id=$1 AND brand_id=$2 AND month=$3 AND revision=$4 AND status IN ('queued','matching','awaiting_review','done') AND created_at>now()-interval '24 hours' ORDER BY created_at LIMIT 1",userId,brandId,month,current.revision))[0]
+  if(existing)return {id:existing.id,state:existing.status,month,briefRevision:current.revision,reused:true}
+  await tx.$executeRawUnsafe(`INSERT INTO amc_marketing_job(id,user_id,brand_id,month,revision,kind) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,id,userId,brandId,month,current.revision,once?'collect':'search')
+  return {id,state:'queued',month,briefRevision:current.revision}
+ })
 }
 function queryTerms(facts:any){
  const publicName=String(facts.name||'')
@@ -21,8 +28,8 @@ function queryTerms(facts:any){
  return [industry]
 }
 function sourceSummary(result:any){
- const list=result.sources.map((s:any,i:number)=>`${i+1}. ${s.title||s.sourceVideo?.title||s.sourcePost?.title||'参考创意'}（${s.inspirationCreativeId}）${s.recommendationReason?'：'+String(s.recommendationReason).slice(0,350):''}`).join('\n')
- return result.sources.length?`按已确认的${result.month}方向，已匹配到${result.sources.length}个真实参考：\n${list}\n这些是结构参考，仍需按品牌产品、场景和素材条件改写；没有安排制作或发布。`:`已按${result.month}确认方向查询。${result.status==='source_evidence_unavailable'?'有来源证据超限，暂不能完整核验，不能据此说没有创意。':result.status==='sources_not_eligible'?'返回来源尚未达到准入要求。':'目前没有符合当前条件的可用来源。'}没有放宽品牌约束。`
+ const list=result.sources.map((s:any,i:number)=>`${i+1}. ${s.title||s.sourceVideo?.title||s.sourcePost?.title||'参考创意'}（${s.inspirationCreativeId}）${s.recommendationReason&&!/[{}\[\]]/.test(String(s.recommendationReason))?'：'+String(s.recommendationReason).slice(0,350):''}`).join('\n')
+ return result.sources.length?`按已确认的${result.month}方向，已检索到${result.sources.length}个真实候选参考：\n${list}\n请在对话中继续核对结构与本月目标、拍摄条件的适配性，再按品牌素材改写；没有安排制作或发布。`:`已按${result.month}确认方向查询。${result.status==='source_evidence_unavailable'?'有来源证据超限，暂不能完整核验，不能据此说没有创意。':result.status==='sources_not_eligible'?'返回来源尚未达到准入要求。':'目前没有符合当前条件的可用来源。'}没有放宽品牌约束。`
 }
 export async function processMarketingJob(job:any){
  const userId=job.user_id,brandId=job.brand_id
