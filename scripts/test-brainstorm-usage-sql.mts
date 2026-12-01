@@ -14,6 +14,10 @@ try{
  const projected:any=await readBrowseKnowledge(db,'brand'),entry=projected.marketingSolution.publishingCalendar.months['2026-11'][0]
  assert.equal(entry.planning,undefined);assert.equal(entry.nativeSourceSnapshot.source.raw,undefined);assert(JSON.stringify(projected).length<1000)
  assert.deepEqual(brainstormUsage([{month:'2026-11',item:entry}],'cre_video'),brainstormUsage([{month:'2026-11',item}],'cre_video'))
+ const onlySelected={...item,id:'selected',replicationCopy:null}
+ await pg.query('insert into "BrandKnowledge" values($1,null,$2)',['second-brand',{publishingCalendar:{months:{'2026-11':[onlySelected]}}}])
+ const selectedRow=(await readBrowseKnowledge(db,'second-brand')).marketingSolution.publishingCalendar.months['2026-11'][0]
+ assert.equal(brainstormUsage([{month:'2026-11',item:selectedRow}],'cre_video')?.status,'selected')
  const app=JSON.stringify(['amc-mm','documents','brand']),subject=JSON.stringify(['user','owner'])
  async function doc(path:string,application=app,actor=subject,deleted=false,revision=1,creativeId='copy',when='2026-11-02T01:00:00Z'){
   await pg.query('insert into amc_iaic.iaic_workspace_heads values($1,$2,$3,$4,$5,$6)',[application,'merchant-workspace',actor,path,revision,deleted])

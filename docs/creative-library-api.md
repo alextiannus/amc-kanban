@@ -1,5 +1,11 @@
 # 公共创意库搜索与品牌添加接口
 
+## 品牌创意浏览筛选（2026-12-01，本地实现）
+
+MM 主入口读取 `GET /api/brands/:id/ai/brainstorm?library=1&view=first&sort=created_desc&usage=unreplicated`。平台单选，`curation=new,hot,potential` 多选取并集，可叠加 `tagIds`、`scriptTypeIds`。排序支持 `created_desc`、`updated_desc`、`published_desc`、`published_asc` 和 `recommended`。发布时间为空时沿用 Content 入库时间。复刻状态支持 `unreplicated`、`replicated`、`all`，以当前品牌有效副本为准。仅收藏或选用仍可在未复刻列表找到。
+
+Kanban 从已授权品牌读取关键词、手动来源、推荐顺序、排除记录及复刻状态，调用 Content 服务接口 `POST /v1/content-library/browse-discovery`。Content 合并当前品牌匹配与已知候选，按原素材时间和创意 ID 稳定排序，每次返回最多 8 条，再批量读取当页来源证据。下一页沿用原条件及 `nextCursor`。省略所有筛选参数的旧客户端沿用原列表。发布顺序为 Content、Kanban、MM。
+
 状态：2026-11-11 本地实现及针对性回归通过；提交和推送以 Git 回执为准，部署及生产尚未验收。
 
 - 既有 `GET/POST /api/brands/:id/ai/brainstorm` 新客户端附带 `library=1`，才在列表合并手动来源；未声明的旧客户端保留原推荐类型，避免 null 分数破坏旧版校验。返回可选 canSearchLibrary；手动项 sourceType=manual-library、matchingPolicy=manual-library-v1、matchScore=null，无视频时 videoStatus=not_provided。能力标记不替代权限校验。
@@ -38,4 +44,4 @@ UI使用本地隔离接口夹具，320/390/768/1440px及中文390px交互通过�
 
 GET /api/brands/:id/creative-library 增加可选 curation=new,hot,potential。Kanban 校验后将去重数组传给 Content POST /v1/content-library/search 的 curation；空值不筛选，未知值400。组内任意命中，与搜索词相交；页码、24条分页、相关性和更新时间排序不变。搜索及详情项增加 curation:{labels:[new|hot|potential]}，不下发标记者身份或内部审计信息。既有客户端省略参数时保持原行为。
 
-三个标记均由运营人工维护，可并存、手动撤销，无自动到期；新发不依据发布时间自动推算。MM 仅搜索弹窗提供筛选和徽标，保留详情返回的条件/分页/滚动位置；已有创意、收藏和推荐不变。标记变化不影响 sourceRevision/sourceDigest、版本固定及添加幂等。后台写接口、数据库迁移和验收见 Content docs/inspiration-curation.md。部署顺序 Content → Kanban → MM；本地实现、验证、推送、部署及生产验收分别记录。
+三个标记均由运营人工维护，可并存、手动撤销，无自动到期；新发不依据发布时间自动推算。MM 搜索弹窗与品牌创意浏览均提供筛选和徽标。详情返回保留条件、分页及滚动位置。标记变化不影响 sourceRevision/sourceDigest、版本固定及添加幂等。后台写接口、数据库迁移和验收见 Content docs/inspiration-curation.md。部署顺序 Content → Kanban → MM；本地实现、验证、推送、部署及生产验收分别记录。

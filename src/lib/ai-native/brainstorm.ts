@@ -1,3 +1,4 @@
+import {discoverForBrand,discoverySource,discoveryCursor,liveDiscoverySource,type BrowseFilters} from './browse-discovery'
 import {importedSources,importedSource} from './library-imports'
 import {queryCalendarRead} from '../brand-plan/calendarProjection'
 import {storeBrainstormSources,storedBrainstormSource} from './brainstorm-storage'
@@ -84,7 +85,7 @@ async function browserState(db:any,brandId:string,compact=false){
  const selected=new Set(entries.filter(({item})=>creativeIsSelected(item)).map(({item})=>creativeSourceId(item)).filter(Boolean))
  return {workspace,entries,disliked,selected}
 }
-export async function listBrainstorm(userId:string,brandId:string,db:any=prisma,firstScreen=false,after?:string,separateKeywords=false){
+export async function listBrainstorm(userId:string,brandId:string,db:any=prisma,firstScreen=false,after?:string,separateKeywords=false,filters?:BrowseFilters){
  const started=performance.now()
  const {canDecide,canSearchLibrary,canViewOriginalLink}=await authorizeBrainstorm(userId,brandId,false,db)
  const authorizedAt=performance.now()
@@ -96,7 +97,7 @@ export async function listBrainstorm(userId:string,brandId:string,db:any=prisma,
  const candidates:{idea:any;current:any}[]=[]
  for(const {month,item} of entries){
   const sourceId=creativeSourceId(item)
-  if(!sourceId||manualIds.has(sourceId))continue
+  if(typeof sourceId!=='string'||!/^cre_[\w-]+$/.test(sourceId)||manualIds.has(sourceId))continue
   // Legacy adapted calendar ideas are not new keyword matches. Preserve their records,
   // but require a current matched source before returning them to discovery.
   if(saved?.input?.keywordPolicy?.startsWith('fixed-keywords-')&&!currentSourceIds.has(sourceId))continue
@@ -115,22 +116,50 @@ export async function listBrainstorm(userId:string,brandId:string,db:any=prisma,
  const ranks=new Map<string,number>(sources.map((s:any,i:number)=>[s.inspirationCreativeId,i]))
  const manualRanks=new Map<string,number>(manual.map((s:any,i:number)=>[s.inspirationCreativeId,i]))
  candidates.sort((a,b)=>Number(manualIds.has(b.idea.sourceId))-Number(manualIds.has(a.idea.sourceId))||(manualIds.has(a.idea.sourceId)?(manualRanks.get(a.idea.sourceId)!-manualRanks.get(b.idea.sourceId)!):(ranks.get(a.idea.sourceId)??Infinity)-(ranks.get(b.idea.sourceId)??Infinity)))
- const cursorKey=(c:{idea:any})=>c.idea.savedCreativeId?`saved:${c.idea.savedCreativeId}`:c.idea.sourceId
- const start=after?candidates.findIndex(c=>cursorKey(c)===after)+1:0
- if(after&&start===0)throw nativeError('brainstorm_cursor_changed',409)
- const hasMore=firstScreen&&candidates.length>start+8,requested=firstScreen?candidates.slice(start,start+8):candidates
- const nextCursor=hasMore?cursorKey(requested[requested.length-1]):undefined
+ let requested:typeof candidates, hasMore:boolean, nextCursor:string|undefined
+ let discovery:any
+ if(filters){
+  const known=new Map(candidates.map(c=>[c.idea.sourceId,c]))
+  const keywords=saved?.input?.matchKeywords||''
+  const cursor=discoveryCursor(after,[brandId,userId,brainstormFeedPeriod(brandId),keywords,filters])
+  const replicatedIds=entries.filter(({item})=>activeBrowseCreative(item)&&item.replicationCopy).map(({item})=>creativeSourceId(item)).filter(Boolean)
+  discovery=await discoverForBrand(db,brandId,keywords,[...known.keys()],filters,undefined,{after:cursor.after,afterTime:cursor.afterTime,excludedIds:[...disliked],replicatedIds})
+  const newIds=discovery.items.map((r:any)=>r.id).filter((id:string)=>!known.has(id))
+  for(const choice of await decisions(db,brandId,newIds)){byId.set(choice.period,choice);choices.push(choice)}
+  hasMore=discovery.hasMore
+  if(hasMore){
+   const last=discovery.items.at(-1)
+   nextCursor=cursor.prefix+(filters.sort==='recommended'?'':last.time+':')+last.id
+  }
+  requested=discovery.items.filter((row:any)=>(byId.get(row.id) as any)?.input?.decision!=='dislike').map((row:any)=>{
+   const candidate=known.get(row.id)
+   return {current:candidate?.current,idea:{...candidate?.idea,sourceId:row.id,curationLabels:row.labels},discoveryRow:row}
+  })
+ }else{
+  const cursorKey=(c:{idea:any})=>c.idea.savedCreativeId?`saved:${c.idea.savedCreativeId}`:c.idea.sourceId
+  const start=after?candidates.findIndex(c=>cursorKey(c)===after)+1:0
+  if(after&&start===0)throw nativeError('brainstorm_cursor_changed',409)
+  hasMore=firstScreen&&candidates.length>start+8
+  requested=firstScreen?candidates.slice(start,start+8):candidates
+  nextCursor=hasMore?cursorKey(requested[requested.length-1]):undefined
+ }
  const dataAt=performance.now()
- const browse=await fetchBrainstormBrowse(requested.map(c=>c.idea.sourceId),separateKeywords?undefined:brainstormTagContext({...facts,productCatalog:skuFacts(facts?.knowledge?.menuItems)},saved?.input?.matchKeywords||''))
+ const browse=await fetchBrainstormBrowse(requested.map(c=>c.idea.sourceId),separateKeywords||filters?undefined:brainstormTagContext({...facts,productCatalog:skuFacts(facts?.knowledge?.menuItems)},saved?.input?.matchKeywords||''))
  const evidence=new Map(browse.items.map((entry:any)=>[entry.creativeId,entry]))
- const {items,videoResolutionIncomplete}=await resolveBrainstormVideos(requested,brandId,async id=>{const entry:any=evidence.get(id);if(!entry?.source)throw new Error(entry?.error||'original_evidence_unavailable');return entry.source})
- // Resolution retains request order, including manual additions before recommendations.
- const tagResult=browse.brandTags
+ const playable=requested.flatMap(candidate=>{
+  if(candidate.current)return [candidate]
+  const row=(candidate as any).discoveryRow
+  const source=discoverySource(row,(evidence.get(row.id) as any)?.source)
+  return source?[{current:{source},idea:{...projectBrainstormSource(source,brandId,byId.get(row.id)),curationLabels:row.labels}}]:[]
+ })
+ const {items,videoResolutionIncomplete:resolutionFailed}=await resolveBrainstormVideos(playable,brandId,async id=>{const entry:any=evidence.get(id);if(!entry?.source)throw new Error(entry?.error||'original_evidence_unavailable');return entry.source})
+ const videoResolutionIncomplete=resolutionFailed||requested.some(c=>!c.current&&!(evidence.get(c.idea.sourceId) as any)?.source)
+ const tagResult=discovery?.brandTags||browse.brandTags
  console.info('[brainstorm-timing]',JSON.stringify({brandId,authorizationMs:Math.round(authorizedAt-started),dataMs:Math.round(dataAt-authorizedAt),contentMs:Math.round(performance.now()-dataAt),totalMs:Math.round(performance.now()-started),candidates:candidates.length,requested:requested.length,firstScreen,items:items.length}))
  const matchingRulesChanged=!!saved&&saved.input?.keywordPolicy!==BRAINSTORM_KEYWORD_POLICY
  const bootstrap=(facts?.knowledge?.brandClaim as any)?.creativeBootstrap
  const matchStatus=saved?'READY':(['PENDING','FAILED'].includes(bootstrap?.state)?bootstrap.state:'NOT_STARTED')
- return {ok:true,brandId,canDecide,canSearchLibrary,canViewOriginalLink,hasMore,...(nextCursor?{nextCursor}:{}),matchStatus,matchError:matchStatus==='FAILED'?(bootstrap?.error||'creative_match_failed'):null,matchUpdatedAt:bootstrap?.updatedAt||saved?.createdAt?.toISOString()||null,matchKeywords:saved?.input?.matchKeywords||'',brandKeywordRevision:(tagResult as any)?.revision,keywordsChanged:!!(tagResult as any)?.revision&&saved?.input?.brandKeywordRevision!==(tagResult as any).revision,matchingTags:tagResult?.tags.map(t=>t.label)||[],matchingTagDefinitions:tagResult?.tags||[],matchingTagsUnavailable:!tagResult,matchingRulesChanged,needsRefresh:!saved||matchingRulesChanged||Date.now()-new Date(saved.createdAt).getTime()>=30*60000,refreshedAt:saved?.createdAt?.toISOString()||null,videoResolutionIncomplete,items:browseMediaItems(withBrainstormUsage(items,entries,choices),brandId)}
+ return {ok:true,brandId,canDecide,canSearchLibrary,canViewOriginalLink,...(filters?{browseFilters:filters,platforms:discovery.platforms,scriptTypes:discovery.scriptTypes}:{}),hasMore,...(nextCursor?{nextCursor}:{}),matchStatus,matchError:matchStatus==='FAILED'?(bootstrap?.error||'creative_match_failed'):null,matchUpdatedAt:bootstrap?.updatedAt||saved?.createdAt?.toISOString()||null,matchKeywords:saved?.input?.matchKeywords||'',brandKeywordRevision:(tagResult as any)?.revision,keywordsChanged:!!(tagResult as any)?.revision&&saved?.input?.brandKeywordRevision!==(tagResult as any).revision,matchingTags:tagResult?.tags.map((t:any)=>t.label)||[],matchingTagDefinitions:tagResult?.tags||[],matchingTagsUnavailable:!tagResult,matchingRulesChanged,needsRefresh:!saved||matchingRulesChanged||Date.now()-new Date(saved.createdAt).getTime()>=30*60000,refreshedAt:saved?.createdAt?.toISOString()||null,videoResolutionIncomplete,items:browseMediaItems(withBrainstormUsage(items,entries,choices),brandId)}
 }
 export async function decideSavedBrainstorm(userId:string,brandId:string,body:any,db:any=prisma){
  if(!body||body.action!=='decideSaved'||Object.keys(body).some(k=>!['action','creativeId','expectedRevision','decision'].includes(k))||typeof body.creativeId!=='string'||!body.creativeId||body.creativeId.length>200||!/^[a-f0-9]{64}$/.test(body.expectedRevision||'')||!['like','dislike','defer'].includes(body.decision))throw nativeError('invalid_brainstorm_request',400)
@@ -198,6 +227,16 @@ export async function refreshBrainstorm(userId:string,brandId:string,body:any,db
 }
 export async function decideBrainstorm(userId:string,brandId:string,body:any,db:any=prisma){
  const input=parseBrainstormDecision(body)
+ let discovered:any=null
+ if(!input.poolIdeaId&&brainstormBrowseContext(brandId)){
+  await authorizeBrainstorm(userId,brandId,true,db)
+  const saved=await feed(db,brandId,true)
+  if(!saved?.output?.sources?.some((s:any)=>s.inspirationCreativeId===input.sourceId)&&!await importedSource(db,brandId,input.sourceId)){
+   const prior=await decisions(db,brandId,[input.sourceId])
+   if(!prior.some((row:any)=>row.input?.decision===input.decision&&row.input?.sourceDigest===input.sourceDigest))
+    discovered=await liveDiscoverySource(db,brandId,saved,input.sourceId)
+  }
+ }
  return db.$transaction(async(tx:any)=>{
   await authorizeBrainstorm(userId,brandId,true,tx)
   await tx.brandKnowledge.upsert({where:{brandId},create:{brandId,negPrompts:[]},update:{},select:{id:true}})
@@ -211,7 +250,7 @@ export async function decideBrainstorm(userId:string,brandId:string,body:any,db:
    return {ok:true,replayed:true,...previous.output,version:previous.version}
   }
   if(previous?.input?.decision==='dislike'||previous?.input?.decision==='like'&&input.decision!=='dislike'||(previous?.version||0)!==input.expectedVersion)throw nativeError('brainstorm_decision_changed',409)
-  const saved=await feed(tx,brandId),pool=input.poolIdeaId?(await poolSources(tx,brandId)).find((row:any)=>row.id===input.poolIdeaId&&row.source_id===input.sourceId):null,source=await importedSource(tx,brandId,input.sourceId)||(input.poolIdeaId?pool?.source:await storedBrainstormSource(tx,brandId,saved?.output?.sources?.find((s:any)=>s.inspirationCreativeId===input.sourceId)))
+  const saved=await feed(tx,brandId),pool=input.poolIdeaId?(await poolSources(tx,brandId)).find((row:any)=>row.id===input.poolIdeaId&&row.source_id===input.sourceId):null,source=await importedSource(tx,brandId,input.sourceId)||(input.poolIdeaId?pool?.source:await storedBrainstormSource(tx,brandId,saved?.output?.sources?.find((s:any)=>s.inspirationCreativeId===input.sourceId)))||discovered
   if(!source||!eligibleBrainstormSource(source))throw nativeError('brainstorm_source_not_found',404)
   if(source.sourceDigest!==input.sourceDigest)throw nativeError('creative_source_changed',409)
   let creativeId:string|null=null,month:string|null=null
@@ -246,14 +285,14 @@ export async function decideBrainstorm(userId:string,brandId:string,body:any,db:
 }
 // Explicit replication creates a new editable version; browsing choices are independent.
 export async function copyBrainstorm(userId:string,brandId:string,body:any,db:any=prisma){
- if(!body||body.action!=='copy'||Object.keys(body).some(k=>!['action','requestKey','creativeId','sourceId','poolIdeaId','scriptMode'].includes(k))||body.scriptMode!==undefined&&body.scriptMode!=='original'||typeof body.requestKey!=='string'||!/^[a-zA-Z0-9_-]{16,128}$/.test(body.requestKey)||!!body.creativeId===!!body.sourceId||body.creativeId&&(typeof body.creativeId!=='string'||body.creativeId.length>200)||body.sourceId&&(typeof body.sourceId!=='string'||!/^cre_[a-zA-Z0-9_-]+$/.test(body.sourceId))||body.poolIdeaId&&(typeof body.poolIdeaId!=='string'||body.poolIdeaId.length>200))throw nativeError('invalid_brainstorm_request',400)
+ if(!body||body.action!=='copy'||Object.keys(body).some(k=>!['action','requestKey','creativeId','sourceId','poolIdeaId','sourceDigest','scriptMode'].includes(k))||body.sourceDigest!==undefined&&(!body.sourceId||!/^[a-f0-9]{64}$/.test(body.sourceDigest))||body.scriptMode!==undefined&&body.scriptMode!=='original'||typeof body.requestKey!=='string'||!/^[a-zA-Z0-9_-]{16,128}$/.test(body.requestKey)||!!body.creativeId===!!body.sourceId||body.creativeId&&(typeof body.creativeId!=='string'||body.creativeId.length>200)||body.sourceId&&(typeof body.sourceId!=='string'||!/^cre_[a-zA-Z0-9_-]+$/.test(body.sourceId))||body.poolIdeaId&&(typeof body.poolIdeaId!=='string'||body.poolIdeaId.length>200))throw nativeError('invalid_brainstorm_request',400)
  const creativeId=`copy_${digest([brandId,userId,body.requestKey]).slice(0,40)}`,requestDigest=digest(body)
  // Resolve remote evidence before taking the brand write lock. Recheck the
  // current record's identity/pins under that lock before committing the copy.
  await authorizeBrainstorm(userId,brandId,true,db)
  const existing=await db.brandMarketingSolution.findFirst({where:{brandId,kind:'BRAINSTORM_COPY',period:creativeId},orderBy:{version:'desc'}})
  if(existing){if(existing.input?.requestDigest!==requestDigest)throw nativeError('idempotency_conflict',409);return {ok:true,replayed:true,...existing.output}}
- let resolved:any=null
+ let resolved:any=null,discovered:any=null
  if(body.creativeId){
   const state=creativeWorkspace(await db.brandKnowledge.findUnique({where:{brandId}}))
   const matches=Object.values(state.publishingCalendar?.months||{}).flat().filter((i:any)=>i?.id===body.creativeId)
@@ -262,8 +301,9 @@ export async function copyBrainstorm(userId:string,brandId:string,body:any,db:an
   resolved=(await resolveCreativeSourceEvidence(current,revisionSource(current,null,new Date().toISOString()),fetchCreativeSourceEvidence)).raw
  }else{
   const saved=await feed(db,brandId)
-  const source=await importedSource(db,brandId,body.sourceId)||await storedBrainstormSource(db,brandId,saved?.output?.sources?.find((s:any)=>s.inspirationCreativeId===body.sourceId))||(await poolSources(db,brandId)).find((r:any)=>r.source_id===body.sourceId&&(!body.poolIdeaId||r.id===body.poolIdeaId))?.source||await favoriteStoredSource(db,brandId,userId,body.sourceId)
+  const source=await importedSource(db,brandId,body.sourceId)||await storedBrainstormSource(db,brandId,saved?.output?.sources?.find((s:any)=>s.inspirationCreativeId===body.sourceId))||(await poolSources(db,brandId)).find((r:any)=>r.source_id===body.sourceId&&(!body.poolIdeaId||r.id===body.poolIdeaId))?.source||await favoriteStoredSource(db,brandId,userId,body.sourceId)||(!body.poolIdeaId&&(discovered=await liveDiscoverySource(db,brandId,saved,body.sourceId)))
   if(!source||!eligibleBrainstormSource(source))throw nativeError('brainstorm_source_not_found',404)
+  if(body.sourceDigest&&source.sourceDigest!==body.sourceDigest)throw nativeError('creative_source_changed',409)
   const current={inspirationCreativeId:body.sourceId,nativeSourceSnapshot:{source}}
   resolved=(await resolveCreativeSourceEvidence(current,revisionSource(current,null,new Date().toISOString()),fetchCreativeSourceEvidence)).raw
  }
@@ -292,6 +332,7 @@ export async function copyBrainstorm(userId:string,brandId:string,body:any,db:an
    source=await importedSource(tx,brandId,body.sourceId)||await storedBrainstormSource(tx,brandId,saved?.output?.sources?.find((s:any)=>s.inspirationCreativeId===body.sourceId))
    if(!source)source=(await poolSources(tx,brandId)).find((r:any)=>r.source_id===body.sourceId&&(!body.poolIdeaId||r.id===body.poolIdeaId))?.source
    if(!source)source=await favoriteStoredSource(tx,brandId,userId,body.sourceId)
+   if(!source&&discovered&&!(await readDislikedCreativeSources(tx,brandId,workspace)).has(body.sourceId))source=discovered
    if(!source||!eligibleBrainstormSource(source))throw nativeError('brainstorm_source_not_found',404)
    sourceId=body.sourceId
    const current={inspirationCreativeId:sourceId,nativeSourceSnapshot:{source}}
@@ -343,7 +384,7 @@ export async function brainstormSourceLink(userId:string,brandId:string,sourceId
   current=matches[0].item
  }else{
   const saved=await feed(db,brandId)
-  const source=await importedSource(db,brandId,sourceId)||await storedBrainstormSource(db,brandId,saved?.output?.sources?.find((s:any)=>s.inspirationCreativeId===sourceId))||(await poolSources(db,brandId)).find((row:any)=>row.source_id===sourceId)?.source||await favoriteStoredSource(db,brandId,userId,sourceId)
+  const source=await importedSource(db,brandId,sourceId)||await storedBrainstormSource(db,brandId,saved?.output?.sources?.find((s:any)=>s.inspirationCreativeId===sourceId))||(await poolSources(db,brandId)).find((row:any)=>row.source_id===sourceId)?.source||await favoriteStoredSource(db,brandId,userId,sourceId)||await liveDiscoverySource(db,brandId,saved,sourceId)
   if(!source||!eligibleBrainstormSource(source))throw nativeError('brainstorm_source_not_found',404)
   current={inspirationCreativeId:sourceId,nativeSourceSnapshot:{source}}
  }
@@ -359,7 +400,7 @@ export async function brainstormSourceLink(userId:string,brandId:string,sourceId
 export async function brainstormVideo(userId:string,brandId:string,sourceId:string,signal?:AbortSignal,db:any=prisma,range?:string|null,thumbnail=false){
  await authorizeBrainstorm(userId,brandId,false,db)
  const [saved,choices]=await Promise.all([feed(db,brandId,true),decisions(db,brandId,[sourceId])])
- const source=await importedSource(db,brandId,sourceId)||saved?.output?.sources?.find((s:any)=>s.inspirationCreativeId===sourceId)||(await poolSources(db,brandId,true)).find((row:any)=>row.source_id===sourceId)?.source||await favoriteStoredSource(db,brandId,userId,sourceId)
+ const source=await importedSource(db,brandId,sourceId)||saved?.output?.sources?.find((s:any)=>s.inspirationCreativeId===sourceId)||(await poolSources(db,brandId,true)).find((row:any)=>row.source_id===sourceId)?.source||await favoriteStoredSource(db,brandId,userId,sourceId)||await liveDiscoverySource(db,brandId,saved,sourceId)
  if(!source||!eligibleBrainstormSource(source)||choices[0]?.input?.decision==='dislike')throw nativeError('brainstorm_source_not_found',404)
  const raw=await fetchCreativeSourceEvidence(sourceId,'media')
  if(raw.creativeId!==sourceId||raw.sourceRevision!==source.sourceRevision||raw.sourceDigest!==source.sourceDigest)throw nativeError('creative_source_changed',409)
@@ -506,7 +547,7 @@ export async function favoriteCandidates(userId:string,brandId:string,body?:{cre
  const result=found.map(({item,month})=>{const sourceId=creativeSourceId(item),source=item.nativeSourceSnapshot?.source||item.source;return {current:item,idea:{...projectBrainstormSource({...source,inspirationCreativeId:sourceId},brandId,null),sourceId,title:item.title,savedCreativeId:item.id,expectedRevision:creativeDigest(item),month,editingScript:item.planning||undefined}}}).filter(r=>r.idea.sourceId)
  if(result.length||!body)return result
  const saved=await feed(db,brandId)
- const source=await importedSource(db,brandId,body?.sourceId||'')||await storedBrainstormSource(db,brandId,saved?.output?.sources?.find((v:any)=>v.inspirationCreativeId===body.sourceId))||(await poolSources(db,brandId)).find((v:any)=>v.source_id===body.sourceId)?.source||await favoriteStoredSource(db,brandId,userId,body.sourceId||'')
+ const source=await importedSource(db,brandId,body?.sourceId||'')||await storedBrainstormSource(db,brandId,saved?.output?.sources?.find((v:any)=>v.inspirationCreativeId===body.sourceId))||(await poolSources(db,brandId)).find((v:any)=>v.source_id===body.sourceId)?.source||await favoriteStoredSource(db,brandId,userId,body.sourceId||'')||await liveDiscoverySource(db,brandId,saved,body.sourceId||'')
  if(!source||!eligibleBrainstormSource(source))throw nativeError('brainstorm_source_not_found',404)
  return [{current:{inspirationCreativeId:source.inspirationCreativeId,nativeSourceSnapshot:{source}},idea:projectBrainstormSource(source,brandId,null)}]
 }

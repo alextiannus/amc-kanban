@@ -50,6 +50,10 @@ let browseCalls=0
 const clients=deps['../promotion-strategy/clients']
 clients.fetchBrandKeywords=async()=>({revision:1,tags:[]})
 clients.fetchBrainstormBrowse=async(ids:string[],context:any)=>{browseCalls++;return {brandTags:context?await clients.fetchBrandMatchingTags(context):null,items:await Promise.all(ids.map(async creativeId=>({creativeId,source:await clients.fetchCreativeSourceEvidence(creativeId)})))}}
+const discoveryModule={exports:{} as any}
+new Function('require','module','exports',ts.transpileModule(readFileSync('src/lib/ai-native/browse-discovery.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)((key:string)=>deps[key],discoveryModule,discoveryModule.exports)
+deps['./browse-discovery']=discoveryModule.exports
+clients.fetchBrowseDiscovery=async()=>({items:[],platforms:[],scriptTypes:[],hasMore:false})
 const mod={exports:{} as any}
 new Function('require','module','exports',ts.transpileModule(readFileSync('src/lib/ai-native/brainstorm.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)((key:string)=>deps[key]||{},mod,mod.exports)
 const api=mod.exports
@@ -445,3 +449,38 @@ await browse(null,()=>api.loadMoreBrainstorm('user','brand',{action:'loadMore',r
  assert(input.excludeCreativeIds.includes('cre_manual_text'),'automatic continuation excludes existing manual imports')
  return {contentMatchRequestId:'manual-more',creativeCandidates:[source('cre_more_after_manual',90)],contentLibraryGaps:[]}
 }))
+
+const filters=discoveryModule.exports.browseFilters(new URLSearchParams('sort=created_desc&usage=unreplicated'))
+const freshId='cre_brand_discovery', freshRow={id:freshId,matchScore:220,matchingPolicy:'fixed-keywords-v2',keywordTagIds:[],reason:'BBQ',labels:['hot']}
+const discoveryRequests:any[]=[]
+clients.fetchBrowseDiscovery=async(input:any)=>{
+ discoveryRequests.push(input)
+ const replicated=input.replicatedIds?.includes(freshId)
+ return {items:(!input.onlyId||input.onlyId===freshId)&&!input.excludedIds?.includes(freshId)
+   &&(input.filters?.usage==='replicated'?replicated:input.filters?.usage==='unreplicated'?!replicated:true)?[freshRow]:[],
+   hasMore:false,platforms:['tiktok'],scriptTypes:[],brandTags:{tags:[]}}
+}
+const openDiscovery=(usage=filters.usage)=>browse(null,()=>api.listBrainstorm('user','brand',db,true,undefined,true,{...filters,usage}))
+const feedCount=rows.length
+write=false
+const fresh=await openDiscovery()
+assert.equal(fresh.canDecide,false);assert.equal(fresh.items[0].sourceId,freshId);assert.deepEqual(fresh.items[0].curationLabels,['hot'])
+assert.equal(feedCount,rows.length,'discovery reads never write saved recommendations')
+assert(!discoveryRequests[0].knownIds.includes(freshId))
+write=true
+const freshFavorite=await browse(null,()=>api.favoriteCandidates('user','brand',{sourceId:freshId},db))
+assert.equal(freshFavorite[0].idea.sourceId,freshId)
+await assert.rejects(browse(null,()=>api.copyBrainstorm('user','brand',{action:'copy',requestKey:'discovery-copy-conflict',sourceId:freshId,sourceDigest:'c'.repeat(64)},db)),/creative_source_changed/)
+await browse(null,()=>api.copyBrainstorm('user','brand',{action:'copy',requestKey:'discovery-copy-00001',sourceId:freshId,sourceDigest:'a'.repeat(64)},db))
+assert.equal((await openDiscovery()).items.length,0)
+assert.equal((await openDiscovery('replicated')).items[0].brandUsage.status,'replicated')
+console.log('PASS read-only live discovery, exact-brand source resolution, copy pins and replication filters')
+const time=1796000000000
+clients.fetchBrowseDiscovery=async(input:any)=>{
+ if(input.after){assert.equal(input.after,freshId);assert.equal(input.afterTime,time)}
+ return {items:input.after?[]:[{...freshRow,time}],hasMore:!input.after,platforms:[],scriptTypes:[],brandTags:{tags:[]}}
+}
+const firstPage=await openDiscovery('all')
+const nextPage=(usage:string)=>browse(null,()=>api.listBrainstorm('user','brand',db,true,firstPage.nextCursor,true,{...filters,usage}))
+assert.equal((await nextPage('all')).hasMore,false)
+await assert.rejects(nextPage('replicated'),/brainstorm_cursor_changed/)

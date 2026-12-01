@@ -35,6 +35,7 @@ const deps:any={
  '../role-permissions/store':{readPolicies:async()=>({policies:{...Object.fromEntries(policies.POLICY_ROLES.map(id=>[id,policies.defaultGrants(id)])),[partTime]:disabled?[]:['brand.read','draft.read','draft.view-source-link'],editor:['brand.read','draft.read','draft.update','content.inspiration-library.read']}})},
  '../user-management/brandAccess':{canUserAccessBrand:async(brandId:string)=>allowed&&brandId==='brand'},
 }
+deps['./browse-discovery']=load('src/lib/ai-native/browse-discovery.ts',deps)
 const service=load('src/lib/ai-native/brainstorm.ts',deps)
 const read=async()=>{evidenceReads++;return structuredClone(raw)}
 const call=(input:any={sourceDigest:hash},brand='brand',fetcher:any=read)=>service.brainstormSourceLink('user',brand,'cre_one',input,db,fetcher)

@@ -124,6 +124,17 @@ export async function fetchBrandMatchingTags(context:unknown):Promise<{policy:st
  return data
 }
 
+export async function fetchBrowseDiscovery(input:unknown){
+ const base=process.env.AMC_CONTENT_SERVICE_URL?.replace(/\/$/,'')||(isLocal?'http://localhost:4010':'')
+ if(!base)throw new Error('amc_content_service_not_configured')
+ const token=process.env.AMC_CONTENT_SERVICE_TOKEN?.trim()||(isLocal?'local-service-token':'')
+ const response=await fetch(base+'/v1/content-library/browse-discovery',{method:'POST',cache:'no-store',signal:AbortSignal.timeout(10000),headers:{'content-type':'application/json',authorization:`Bearer ${token}`},body:JSON.stringify(input)})
+ if(!response.ok){await response.body?.cancel();if(response.status===409)throw Object.assign(new Error('brainstorm_cursor_changed'),{code:'brainstorm_cursor_changed',statusCode:409});throw new Error('creative_discovery_unavailable')}
+ const data=await response.json()
+ if(!Array.isArray(data.items)||data.items.length>8||typeof data.hasMore!=='boolean'||data.hasMore&&!data.items.length||!Array.isArray(data.platforms)||!Array.isArray(data.scriptTypes))throw new Error('invalid_creative_discovery')
+ return data
+}
+
 /** One Content round trip for current source revisions, video covers and brand tags. */
 export async function fetchBrainstormBrowse(creativeIds:string[],brandTagContext:unknown){
  const baseUrl=process.env.AMC_CONTENT_SERVICE_URL?.replace(/\/$/,'')||(isLocal?'http://localhost:4010':'')
