@@ -6,10 +6,9 @@ import { PGlite } from '@electric-sql/pglite'
 import { validCalendarDate,validCalendarMonth } from '../src/lib/calendarNotes.ts'
 import { calendarReferenceRequest,checkCalendarReferences,requestedCalendarDates,previousCalendarChoice } from '../src/lib/ai-native/calendar-references.ts'
 const db=new PGlite()
-const previous=process.env.AMC_CALENDAR_MATCH_BRANDS
 const previousToken=process.env.CONTENT_SERVICE_INTERNAL_TOKEN
 try{
-  process.env.AMC_CALENDAR_MATCH_BRANDS='pilot'
+  const bootstrap=readFileSync('prisma/migrations/20261202000200_calendar_matches_all_brands/migration.sql','utf8')
   const calendar='2026-12'
   await db.exec(`create table "Brand"(id text primary key,name text,industry text,description text);
     create table "CalendarNote"(id text primary key,"brandId" text,date text,title text,body text,color text,version int);
@@ -32,12 +31,19 @@ try{
   new Function('require','module','exports',ts.transpileModule(readFileSync('src/lib/calendarMatches.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)((s:string)=>deps[s],mod,mod.exports)
   const api=mod.exports,month=()=>api.calendarMatchMonth('user','pilot',calendar)
   assert.equal((await month()).days[0].status,'unmatched')
+  await db.exec('DROP TRIGGER calendar_note_queue_match ON "CalendarNote"')
+  await db.exec(bootstrap)
+  assert.equal((await month()).days[0].status,'pending','legacy plans enter the queue without a click')
+  assert.equal((await api.calendarMatchMonth('user','other',calendar)).enabled,true)
   await api.queueCalendarMonth('user','pilot',calendar);await api.queueCalendarMonth('user','pilot',calendar)
   assert.equal((await month()).days[0].status,'pending')
   await db.exec(`insert into "CalendarNote" values ('else','other','2026-12-05','同日','其他品牌','yellow',1);`)
   assert.equal(await api.runCalendarMatch(),true)
   assert.equal((await month()).days[0].status,'gap')
+  assert.equal(await api.runCalendarMatch(),true,'a second brand is processed with no configuration')
   assert.equal(await api.runCalendarMatch(),false)
+  await db.exec(bootstrap)
+  assert.equal(await api.runCalendarMatch(),false,'worker restarts preserve completed results')
   const first=(await api.calendarMatchSummaries('pilot'))[0]
   assert.equal(first.gaps,1)
   process.env.CONTENT_SERVICE_INTERNAL_TOKEN='local-calendar-test'
@@ -47,7 +53,8 @@ try{
   const gaps=(brandIds:string[]|null,token='local-calendar-test')=>route.exports.POST(new Request('http://fixture/api/internal/calendar-gaps',{method:'POST',headers:{'x-content-service-token':token},body:JSON.stringify({brandIds})}))
   assert.equal((await gaps(null,'wrong')).status,401)
   assert.equal((await (await gaps(['pilot'])).json()).items[0].id,'legacy')
-  assert.deepEqual((await (await gaps(['other'])).json()).items,[])
+  assert.deepEqual((await (await gaps(['other'])).json()).items.map((i:any)=>i.id),['else'])
+  assert.equal((await (await gaps(null)).json()).items.length,2)
   assert.deepEqual((await (await gaps([])).json()).items,[])
   await db.exec(`update "CalendarNote" set color='blue',version=2 where id='legacy';update "CalendarNoteMatch" set "dueAt"=now() where "noteId"='legacy'`)
   callback=async(_a,i)=>{assert.equal(i.ifUnchanged,'1');return {unchanged:true,revision:'1'}}
@@ -58,7 +65,7 @@ try{
   await db.exec(`update "CalendarNoteMatch" set "dueAt"=now() where "noteId"='legacy'`)
   await api.runCalendarMatch()
   assert.equal((await api.calendarMatchSummaries('pilot'))[0].matched,1)
-  assert.deepEqual((await (await gaps(null)).json()).items,[])
+  assert.deepEqual((await (await gaps(['pilot'])).json()).items,[])
   await db.exec(`update "CalendarNote" set body='新要求',version=3 where id='legacy'`)
   callback=async()=>{
     await db.exec(`update "CalendarNote" set body='更新的要求',version=4 where id='legacy'`)
@@ -81,6 +88,10 @@ try{
   assert.equal(checkCalendarReferences('参考《原片》',[{date:'2026-12-05',sourceId:item.sourceId}],reads),undefined)
   assert(checkCalendarReferences('参考《原片》',[{date:'2026-12-04',sourceId:item.sourceId}],reads))
   assert(checkCalendarReferences('参考《编造的视频》',undefined,reads))
-  console.log('PASS actual PostgreSQL jobs: pilot isolation, backfill, note-save trigger, stale completion, gap recheck, retry, color, clear, month inbox and date-bound citations')
+  await db.exec('DROP TRIGGER calendar_note_queue_match ON "CalendarNote"; DROP TABLE "CalendarNoteMatch"')
+  await db.exec(bootstrap)
+  assert.equal((await api.calendarMatchMonth('user','other',calendar)).days[0].status,'pending')
+  assert.equal((await month()).days.length,0)
+  console.log('PASS all-brand automatic backfill, fresh and pre-existing schema, restart, brand isolation, date-bound citations and note lifecycle')
 }finally{if(previousToken===undefined)delete process.env.CONTENT_SERVICE_INTERNAL_TOKEN;else process.env.CONTENT_SERVICE_INTERNAL_TOKEN=previousToken
-  if(previous===undefined)delete process.env.AMC_CALENDAR_MATCH_BRANDS;else process.env.AMC_CALENDAR_MATCH_BRANDS=previous;await db.close()}
+  await db.close()}

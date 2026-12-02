@@ -1,4 +1,6 @@
 import { randomUUID, createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
 import { prisma } from './prisma'
 import { contentLibraryRequest } from './promotion-strategy/clients'
 import { libraryDislikes } from './creative-library'
@@ -6,15 +8,6 @@ import { authorizeBrainstorm } from './ai-native/brainstorm'
 import { canUserAccessBrand } from './user-management/brandAccess'
 import { nativeError } from './ai-native/contract'
 import { validCalendarDate, validCalendarMonth } from './calendarNotes'
-
-export function calendarMatchPilotBrands() {
-  const value=process.env.AMC_CALENDAR_MATCH_BRANDS?.trim()
-  return value==='*'?null:(value||'').split(',').map(id=>id.trim()).filter(Boolean)
-}
-export function calendarMatchesEnabled(brandId:string) {
-  const brands=calendarMatchPilotBrands()
-  return brands===null || brands.includes(brandId)
-}
 
 type MatchItem = {sourceId:string;sourceRevision:string;sourceDigest:string;title:string;platform:string;evidence:string;reason:string;adaptation:string}
 type Result = {items?:MatchItem[];gap?:string;exclusions?:string}
@@ -24,7 +17,6 @@ type Job = {noteId:string;noteVersion:number;brandId:string;date:string;title:st
 export async function calendarMatchMonth(userId:string,brandId:string,month:string,date?:string) {
   if (!validCalendarMonth(month) || date!==undefined && (!validCalendarDate(date)||!date.startsWith(month+'-'))) throw nativeError('invalid_calendar_month',400)
   const access=await authorizeBrainstorm(userId,brandId)
-  if(!calendarMatchesEnabled(brandId))return {brandId,month,enabled:false,days:[],canPreview:false}
   const rows:Day[]=await prisma.$queryRaw`SELECT n.id,n.date,n.title,n.body,n.version,j.status,j.result,j."changedAt"
     FROM "CalendarNote" n LEFT JOIN "CalendarNoteMatch" j ON j."noteId"=n.id
     WHERE n."brandId"=${brandId} AND n.date LIKE ${month+'-%'} AND n.body<>'' AND (${date??''}='' OR n.date=${date??''})
@@ -51,7 +43,6 @@ export async function calendarMatchMonth(userId:string,brandId:string,month:stri
 export async function queueCalendarMonth(userId:string,brandId:string,month:string) {
   if(!validCalendarMonth(month)) throw nativeError('invalid_calendar_month',400)
   if(!await canUserAccessBrand(brandId,userId,'WRITE')) throw nativeError('calendar_write_denied',403)
-  if(!calendarMatchesEnabled(brandId))throw nativeError('calendar_matching_disabled',409)
   // Serialize with calendar note saves so a concurrent clear cannot resurrect a job.
   await prisma.$transaction(async (tx:Pick<typeof prisma,'$queryRaw'|'$executeRaw'>)=>{
     await tx.$queryRaw`SELECT id FROM "Brand" WHERE id=${brandId} FOR UPDATE`
@@ -65,7 +56,6 @@ export async function queueCalendarMonth(userId:string,brandId:string,month:stri
 }
 
 export async function calendarMatchSummaries(brandId:string) {
-  if(!calendarMatchesEnabled(brandId))return []
   return prisma.$queryRaw<Array<{month:string;matched:number;gaps:number;revision:string}>>`
     SELECT left(n.date,7) AS month,count(*) FILTER(WHERE j.status='matched')::int AS matched,
       count(*) FILTER(WHERE j.status='gap')::int AS gaps,
@@ -75,12 +65,9 @@ export async function calendarMatchSummaries(brandId:string) {
 }
 
 export async function runCalendarMatch() {
-  const brands=calendarMatchPilotBrands()
-  if(brands?.length===0)return false
   const lease=randomUUID()
   const [job]:Job[]=await prisma.$queryRaw`WITH candidate AS (
-    SELECT j."noteId" FROM "CalendarNoteMatch" j JOIN "CalendarNote" n ON n.id=j."noteId"
-    WHERE j."dueAt"<=now() AND (${brands===null} OR n."brandId" IN (SELECT jsonb_array_elements_text(${JSON.stringify(brands||[])}::jsonb)))
+    SELECT j."noteId" FROM "CalendarNoteMatch" j WHERE j."dueAt"<=now()
     ORDER BY j."dueAt" LIMIT 1 FOR UPDATE OF j SKIP LOCKED
   ), claimed AS (
     UPDATE "CalendarNoteMatch" j SET lease=${lease},"dueAt"=now()+interval '5 minutes'
@@ -132,9 +119,18 @@ async function finishUnchanged(job:Job,lease:string,status:'matched'|'gap') {
 export function startCalendarMatchWorker() {
   const state=globalThis as typeof globalThis & {calendarMatchTimer?:NodeJS.Timeout}
   if(state.calendarMatchTimer) return
+  let initialized=false
   const tick=async()=>{
     let delay=5000
-    try { if(await runCalendarMatch()) delay=100 }
+    try {
+      if(!initialized) {
+        // Some installations sync the Prisma tables without running trigger migrations.
+        const sql=await readFile(path.join(process.cwd(),'prisma/migrations/20261202000200_calendar_matches_all_brands/migration.sql'),'utf8')
+        await prisma.$executeRawUnsafe(sql)
+        initialized=true
+      }
+      if(await runCalendarMatch()) delay=100
+    }
     catch(error) { console.warn('[calendar-match] worker unavailable',(error as {code?:string}).code||'database_unavailable');delay=30000 }
     state.calendarMatchTimer=setTimeout(tick,delay);state.calendarMatchTimer.unref()
   }
