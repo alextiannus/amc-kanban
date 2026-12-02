@@ -1,3 +1,4 @@
+import {assertBrandBaseScope} from '../brand-base-scope'
 import type {Prisma} from '@prisma/client'
 import {prisma} from '../prisma'
 import {planningRevision,planningInputVersions,planningInputsMatch} from './planning-workspace-contract'
@@ -6,6 +7,7 @@ const reject=(code:string,statusCode=400)=>{throw Object.assign(Error(code),{sta
 export async function savePlanningDocument(brandId:string,userId:string,input:any){
  if(input?.stage==='execution_checklist'&&input.action==='toggle')return toggleExecutionTask(brandId,userId,input)
  if(!['brand_information','interview','direction','marketing_plan','principal_strategy'].includes(input.stage)||!['save','confirm'].includes(input.action)||typeof input.content!=='string'||!input.content.trim()||input.content.length>24000||!/^[a-f0-9]{64}$/.test(input.expectedRevision||''))return reject('invalid_planning_document')
+ if(input.stage==='brand_information')assertBrandBaseScope(input.content)
  return prisma.$transaction(async (tx:Prisma.TransactionClient)=>{
   await tx.$executeRawUnsafe("SET LOCAL lock_timeout = '3000ms'")
   await tx.$executeRawUnsafe("SET LOCAL statement_timeout = '10000ms'")

@@ -57,6 +57,8 @@ const model={next:async(request:any)=>{
 }}
 let app:any
 try{
+  // Calendar context now reads the real brand timezone; establish its fixture before model turns.
+  await prisma.brand.create({data:{id,name:'Planning fixture',growthBrandKey:'fixture-growth',status:'ARCHIVED'}})
   await initializeHost(pool)
   const composition=await composeApplication(pool,{profiles:[{id:'fixture',provider:'openai',model:'fixture',credentialRef:'fixture'}],resolveSecret:()=> 'test-only',modelFactory:()=>model,tokenPolicies:{fixture:{maximum:1000,price:{revision:'test',input:1,cachedInput:1,output:1}}}},{version:'planning-test-v1',authorize:async(a:any)=>a.scopeId===actor.scopeId&&a.subjectId===actor.subjectId,readContextRevision:async()=>sourceRevision,readContext:async()=>facts,readMarketingWorkspace:async()=>({brandId:id,status:'available',revision:'0'.repeat(64),workspace:{coCreation:{interview:{status:'confirmed',content:'Confirmed interview'},direction:{status:'confirmed',content:'Confirmed direction',inputVersions:{interview:planningRevision({status:'confirmed',content:'Confirmed interview'})}}}}}),readInsight:async()=>{insightReads++;return {source:'AMC Growth',brandId:id,retrievedAt:new Date().toISOString(),status:'missing',report:null}}})
   app=composition.app
@@ -148,7 +150,7 @@ try{
       assert(ctx.planningContext.workspace.workspace.coCreation.interview.content)
     }
   }
-  await prisma.brand.create({data:{id,name:'Planning fixture',growthBrandKey:'fixture-growth',status:'ARCHIVED'}})
+
   await prisma.brandKnowledge.create({data:{brandId:id,brandClaim:{focus:'家庭聚餐'},marketingSolution:{annualPlan:{goal:'延续已保存目标',theme:'家庭',generatedAt:new Date().toISOString(),quarterlyFocus:[],metrics:[]}}}})
   await prisma.brandPlanInterview.create({data:{brandId:id,rawNotes:'访谈原始记录',answers:[{question:'目标',answer:'家庭聚餐'}]}})
   await prisma.brandKnowledge.update({where:{brandId:id},data:{brandPlan:{coCreation:{focus:'legacy focus'}},researchReport:{}}})
@@ -163,20 +165,20 @@ try{
   try{
     globalThis.fetch=async(input:any)=>{const url=new URL(String(input));paths.push(url.pathname);return Response.json(url.pathname.endsWith('/versions')?{items:[{tier:'initial',report_version_id:42,created_at:'2026-10-01',result:{report_template_version:'v3'}}]}:{report:{report_version_id:42,brand_key:'fixture-growth',tier:'initial',created_at:'2026-10-01',report_content:'# Known fact\nCurrent human report'}})}
     const report=await readPlanningInsight(actor)
-    assert.equal(report.status,'available');assert.deepEqual(paths,['/v1/admin/reports/fixture-growth/versions','/v1/admin/report-versions/42'])
+    assert.equal(report.status,'available');assert.deepEqual(paths,['/v1/internal/reports/fixture-growth/latest'])
     globalThis.fetch=async()=>Response.json({items:[]})
-    const retained=await readPlanningInsight(actor);assert.equal(retained.status,'cached');assert.equal(retained.liveStatus,'missing','an empty remote listing cannot erase a saved human report')
+    const retained=await readPlanningInsight(actor);assert.equal(retained.status,'missing');assert.equal(retained.liveStatus,'available','explicit no-report response must not expose a cached revoked report')
     globalThis.fetch=async()=>{throw Error('provider secret')}
     const offline=await readPlanningInsight(actor);assert.equal(offline.status,'cached');assert.equal(offline.liveStatus,'unavailable')
     await prisma.brandGrowthResearchSnapshot.create({data:{brandId:id,source:'amc-growth',sourceVersion:'2026-10-01',report:{growthBrandKey:'research-key',reportVersionId:'41',generatedAt:'2026-10-01',reportMarkdown:'# Saved insight\nExisting report body'}}})
     const cached=await readPlanningInsight(actor);assert.equal(cached.status,'cached');assert.equal((cached as any).liveStatus,'unavailable')
     paths.length=0
     globalThis.fetch=async(input:any)=>{const url=new URL(String(input));paths.push(url.pathname);return Response.json(url.pathname.endsWith('/research-key/versions')?{items:[{tier:'initial',report_version_id:43,created_at:'2026-10-02',result:{report_template_version:'v3'}}]}:url.pathname.endsWith('/versions')?{items:[]}:{report:{report_version_id:43,brand_key:'research-key',tier:'initial',created_at:'2026-10-02',report_content:'# Fresh research-key insight\nCurrent body'}})}
-    assert.equal((await readPlanningInsight(actor)).status,'available');assert(paths.includes('/v1/admin/reports/research-key/versions'))
+    assert.equal((await readPlanningInsight(actor)).status,'available');assert(paths.includes('/v1/internal/reports/research-key/latest'))
     await prisma.brandGrowthResearchSnapshot.deleteMany({where:{brandId:id}})
     globalThis.fetch=async()=>Response.json({items:[]})
     await prisma.brand.update({where:{id},data:{growthBrandKey:null}})
-    assert.equal((await readPlanningInsight(actor)).status,'not_linked')
+    assert.equal((await readPlanningInsight(actor)).status,'missing','an existing brand uses the protected brand-ID lookup when no Growth key is linked')
   }finally{globalThis.fetch=originalFetch}
   console.log('PASS: real IAIC conversation runtime, skill dispatch, Growth read, history, reply artifact, idempotency, user/brand isolation, missing/unavailable/not-linked reports; model and Growth responses are fixtures.')
 }finally{if(app)await app.close();await pool.end();await prisma.brand.deleteMany({where:{id}});await prisma.$disconnect()}

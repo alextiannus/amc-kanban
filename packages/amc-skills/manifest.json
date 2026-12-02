@@ -68,7 +68,7 @@
         "repository": "amc-kanban",
         "path": "skills/amc-conversation"
       },
-      "version": "sha256:8e863a6c6a96caa90614da5c01e94225516b29e5b023461256a4d9f8a798ad9e",
+      "version": "sha256:4e51b135fdca13ec1b6bacc9aa478caf2fc4779f611ad9a265d4582439e2e9cf",
       "description": "Respond to a user’s general text conversation with their brand-scoped User AI Assistant."
     },
     {
@@ -594,7 +594,7 @@
     "skills/amc-content-copywriting/references/platform-skills/instagram_skills.json": "07e845c626c3808db8afece28b39bbbd42a2f316e61e887ece05662aaead4731",
     "skills/amc-content-copywriting/references/platform-skills/tiktok_skills.json": "046e090104bc5583cedf5b9c5bf1e082cf465c7d7e8da70df0037b1859854e49",
     "skills/amc-content-copywriting/references/platform-skills/xiaohongshu_skills.json": "31204879c1538b0e9ed5862f689689f021560776b5069eef62817dadccacda65",
-    "skills/amc-conversation/SKILL.md": "b1978ec3c463af4fc3a1eab5555d0693172857bc880fe2d346cad9f3345e1dcd",
+    "skills/amc-conversation/SKILL.md": "2ae4c7a2a62c2c2cb782a90b4400585f82d5f9c522b9ffe9760c39f78fea4ad9",
     "skills/amc-conversation/agents/openai.yaml": "a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94",
     "skills/amc-creative/SKILL.md": "03fe097500c3bc22833cd3a953b88ae33e0e47d7332a3c70f971c2e60f8a906a",
     "skills/amc-creative/agents/openai.yaml": "a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94",

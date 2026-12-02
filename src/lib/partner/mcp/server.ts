@@ -1,3 +1,4 @@
+import {BRAND_BASE_SCOPE_INSTRUCTIONS} from '../../brand-base-scope'
 import { googlePlaceMcpResult } from './google-place-result'
 import { COVER_MIMES, assertCoverMedia } from '../../asset-library/cover-policy'
 import { prepareCoverAssets, markDraftCover } from '../../asset-library/covers'
@@ -443,12 +444,12 @@ export function createAmcMcpServer(auth: AuthPrincipal | string, credentialToken
     }
   )
 
-  registerTool('get_brand_information','Read current unified Brand Information, enriched by optional interview and Insight evidence; no credentials.',{brandId:z.string()},async({brandId})=>{
+  registerTool('get_brand_information','Read current stable brand-wide base document; store facts, interviews, reports and dated plans are separate. No credentials.',{brandId:z.string()},async({brandId})=>{
     const agent=await resolveAgent()
     if(!agent||!await requireActiveBrandLink(brandId,agent.id,'READ'))return {content:[{type:'text' as const,text:'Brand access denied'}],isError:true}
     return {content:[{type:'text' as const,text:JSON.stringify(await readBrandInformation(brandId))}]}
   })
-  registerTool('update_brand_information','Update brand information from the user conversation. Read current information first; change only explicitly requested fields, preserve other facts. patch.content edits the complete saved Brand Information document shown in Profile; other fields edit identity metadata. Preserve facts and qualifiers outside the requested change. No integration or credential settings.',{brandId:z.string(),expectedRevision:z.string(),patch:z.object({content:z.string().optional(),name:z.string().optional(),description:z.string().optional(),location:z.string().optional(),address:z.string().optional(),phone:z.string().optional(),website:z.string().optional(),industry:z.string().optional()}).strict()},async({brandId,expectedRevision,patch})=>{
+  registerTool('update_brand_information',BRAND_BASE_SCOPE_INSTRUCTIONS+' Update brand information from the user conversation. Read current information first; change only explicitly requested fields, preserve other facts. patch.content edits the complete saved Brand Information document shown in Profile; other fields edit identity metadata. Preserve facts and qualifiers outside the requested change. No integration or credential settings.',{brandId:z.string(),expectedRevision:z.string(),patch:z.object({content:z.string().optional(),name:z.string().optional(),description:z.string().optional(),location:z.string().optional(),address:z.string().optional(),phone:z.string().optional(),website:z.string().optional(),industry:z.string().optional()}).strict()},async({brandId,expectedRevision,patch})=>{
     const agent=await resolveAgent()
     if(!agent||!await requireActiveBrandLink(brandId,agent.id,'WRITE'))return {content:[{type:'text' as const,text:'Brand access denied'}],isError:true}
     try{return {content:[{type:'text' as const,text:JSON.stringify(await updateBrandInformation(brandId,agent.id,patch as Record<string,string>,expectedRevision))}]}}
