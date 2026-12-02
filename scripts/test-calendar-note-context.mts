@@ -83,6 +83,15 @@ let configured:any,artifact='',allowed=true
 let intent:any={kind:'conversation',topic:'general',brandId:'brand-a',userId:'human',goal:'Plan next month',requestKey:'calendar-test',artifactPath:'work/calendar.json',contextSessionId:'same-session',history:[],calendarContext:hint}
 const actor=contract.actorFor('brand-a','human'),taskId='task-calendar'
 const application=compile('src/lib/ai-native/application.ts',{
+  './brand-understanding':await import('../src/lib/ai-native/brand-understanding.ts'),
+  '../marketing-loop/capabilities':{MARKETING_LOOP_TOOLS:[],marketingLoopCapabilities:()=>[]},
+  './brand-understanding-capabilities':{BRAND_UNDERSTANDING_TOOLS:[],brandUnderstandingCapabilities:()=>[]},
+  '../calendarMatches':{calendarMatchMonth:async(_user:string,brandId:string,month:string,date?:string)=>({
+    brandId,enabled:true,days:brandId==='brand-a'&&date==='2027-01-09'?[{date,title:'套餐',body:'逐道展示',status:'matched',gap:'',items:[
+      {sourceId:'cre_example',title:'套餐原作',reason:'菜品特写',evidence:'逐道展示',adaptation:'换店内菜品'}
+    ]}]:[]
+  })},
+  './calendar-references':await import('../src/lib/ai-native/calendar-references.ts'),
   '../calendarNoteContext':calendar,'./contract':contract,'node:crypto':await import('node:crypto'),'node:path':await import('node:path'),
   './planning-workspace-contract':planningContract,
   '../prisma':{prisma:db},'./store':{intentBy:async()=>({intent,task_id:taskId})},'../profile-document':{readProfileDocument:async()=>({content:'Saved brand strategy',revision:'workspace-one',startMonth:'2027-01'})},
@@ -122,6 +131,32 @@ assert.equal(staleOutcome.verified,false);assert.match(staleOutcome.feedback,/Ca
 const page=await pageTool.implementation.execute({month:'2027-01'},{actor,taskId})
 assert.equal(page.notes[0].title,'最新主推方向')
 const generalIntent=intent
+const matchTool=configured.extraCapabilities.find((c:any)=>c.name==='amc.calendar_matches')
+assert.equal(matchTool.effect,'read')
+assert(!('brandId' in matchTool.input.properties))
+intent={...generalIntent,goal:'按照1月9日的要求推荐创意'}
+const matchedContext=await read(),query={month:'2027-01',date:'2027-01-09'}
+const matchRead=await matchTool.implementation.execute(query,{actor,taskId})
+const matchCall={capability:'amc.calendar_matches',input:query,status:'succeeded',result:matchRead}
+artifact=JSON.stringify({kind:'conversation',brandId:'brand-a',content:'参考《套餐原作》，逐道展示菜品。',contextDigest:matchedContext.contextDigest,
+  calendarReferences:[{date:query.date,sourceId:'cre_example'}]})
+assert.match((await verify(matchedContext)).feedback,/Read amc.calendar_matches/)
+assert.equal((await verify(matchedContext,[matchCall])).verified,true)
+const wrongYear={month:'2026-01',date:'2026-01-09'}
+const wrongYearRead={...matchCall,input:wrongYear,result:await matchTool.implementation.execute(wrongYear,{actor,taskId})}
+const originalArtifact=artifact
+artifact=artifact.replaceAll(query.date,wrongYear.date)
+assert.equal((await verify(matchedContext,[wrongYearRead])).verified,false,'the selected calendar year binds a month/day request')
+assert.equal((await verify(matchedContext,[{...matchCall,status:'failed'},wrongYearRead])).verified,false,'a failed read cannot authorize references from another day')
+artifact=JSON.stringify({kind:'conversation',brandId:'brand-a',contextDigest:matchedContext.contextDigest,content:'建议参考《未经核实的原作》。'})
+assert.equal((await verify(matchedContext,[{...matchCall,status:'failed'}])).verified,false,'a failed read cannot validate a quoted original')
+artifact=JSON.stringify({kind:'conversation',brandId:'brand-a',contextDigest:matchedContext.contextDigest,content:'当天参考视频暂时无法读取。'})
+assert.equal((await verify(matchedContext,[{...matchCall,status:'failed'}])).verified,true)
+artifact=originalArtifact
+assert.equal((await verify(matchedContext,[{...matchCall,input:{month:query.month,date:'2027-01-10'}}])).verified,false)
+artifact=artifact.replace('cre_example','cre_imagined')
+assert.equal((await verify(matchedContext,[matchCall])).verified,false)
+intent=generalIntent
 intent={...intent,topic:'brand_planning',planningScope:{stage:'marketing_plan',mode:'discuss',startMonth:'2027-01'}}
 rows.push(...Array.from({length:9},(_,i)=>note(`2028-02-${String(i+1).padStart(2,'0')}`,'Future direction','Future month constraint')))
 const formalContext=await read()

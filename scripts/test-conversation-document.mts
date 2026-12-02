@@ -23,6 +23,15 @@ assert.equal(args.path,intent.artifactPath);assert.equal(args.expectedRevision,0
 const artifact=conversationFrom(args.content,intent)
 assert.equal(artifact.planningProgress,undefined,'plain replies must not invent discussion summaries');
 assert.equal(artifact.content,text);assert.equal(artifact.contextDigest,'a'.repeat(64));assert(artifact.interviewDraft)
+const date='2026-12-05'
+const dayRead=(items:Array<{sourceId:string;title:string}>)=>({
+  capability:'amc.calendar_matches',status:'succeeded',input:{date},result:{date,days:[{date,items}]},
+})
+const first={sourceId:'cre_1',title:'逐道展示'},second={sourceId:'cre_2',title:'聚餐氛围'}
+const dated=conversationDocumentBinding(request({calls:[...data.calls,dayRead([first]),dayRead([first,second])]}),intent)!
+const datedCall=conversationDocumentCall('先借鉴《聚餐氛围》，再参考《逐道展示》。',dated,'writer')
+const datedReply=conversationFrom(JSON.parse(datedCall.function.arguments).content,intent)
+assert.deepEqual(datedReply.calendarReferences,[{date,sourceId:second.sourceId},{date,sourceId:first.sourceId}])
 const rewritten=conversationDocumentBinding(request({calls:[...data.calls,{capability:'my_write_workspace',status:'succeeded',result:{reference:{path:intent.artifactPath,revision:3}}}]}),intent)!
 assert.equal(JSON.parse(conversationDocumentCall('修正回复',rewritten,'writer').function.arguments).expectedRevision,3)
 assert.throws(()=>conversationDocumentCall('',binding,'writer'))

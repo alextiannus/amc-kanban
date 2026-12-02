@@ -498,7 +498,23 @@ enum CalendarNoteColor {
   pink
 }
 
+model CalendarNoteMatch {
+  noteId          String       @id
+  note            CalendarNote @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  noteVersion     Int
+  status          String       @default("pending")
+  result          Json         @default("{}")
+  libraryRevision String?
+  dueAt           DateTime     @default(now()) @db.Timestamptz(3)
+  lease           String?
+  failures        Int          @default(0)
+  changedAt       DateTime     @default(now()) @db.Timestamptz(3)
+
+  @@index([dueAt])
+}
+
 model CalendarNote {
+  creativeMatch CalendarNoteMatch?
   id        String            @id @default(cuid())
   brandId   String
   brand     Brand             @relation(fields: [brandId], references: [id], onDelete: Cascade)

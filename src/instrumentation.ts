@@ -21,6 +21,8 @@ export async function register() {
     }
     const { startNativeWorker } = await import('./lib/ai-native/service')
     startNativeWorker()
+    const { startCalendarMatchWorker } = await import('./lib/calendarMatches')
+    startCalendarMatchWorker()
     const {startTokenBudgetWorker}=await import('./lib/token-budget/notices')
     startTokenBudgetWorker()
     const {startDailyPublishingWorker}=await import('./lib/daily-publishing/service')

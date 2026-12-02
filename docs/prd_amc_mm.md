@@ -92,6 +92,10 @@ Zero submission retries. Transport timeouts, 5xx, 408, malformed success or miss
 
 No schema migration or new business API. Deploy Content before Kanban and verify deployed SHAs separately. Then edit the latest S2.5 through existing model management, select its V2 preset, reuse the encrypted connection and save an immutable replacement with draft revision checks and audit. Recheck references before saving; do not overwrite SQL rows or automatically publish defaults/exceptions. Candidate preflight, new paid-generation acceptance through the existing confirmation flow and activation are separate steps. Do not rerun old failed jobs. [V2 create](https://cloud.baidu.com/doc/qianfan-multimodal/s/xmvhvbxmw), [query](https://cloud.baidu.com/doc/qianfan-multimodal/s/mmvhwfh9d), [list](https://cloud.baidu.com/doc/qianfan-multimodal/s/Vmvhyw5xc).
 
+## 按日期推荐品牌创意
+
+日期备注的标题或正文保存后，后台按品牌和业务日期匹配已审核的灵感库原作，最多三条。主理人从日期详情和策划对话查看同一版结果，从月度提醒查看覆盖情况；无合适来源时，授权录入人员在灵感库查看补录需求。新素材审核可用后后台复查缺口。推荐须保留原作依据，采用、排期和发布沿用既有流程。详见 [日历接口与验收](calendar-notes.md)。
+
 ## 发布日历备注标题与文字助理同步（2026-11-03；本地已实现并验证，待生产发布）
 
 每个品牌每天一份共享备注，标题可选、单行最多 40 个 Unicode 字符，正文必填且最多 2,000 个 Unicode 字符。月视图在日期下方显示浅色标题条，使用独立的 8px 字号和 10px 行高，避免被页面统一小字体规则放大；日期格统一高 104px，标题最多显示五行，超出省略；未填标题时使用正文首个非空行作显示标题，不改写存储。点击月历日期就近打开备注：768px 及以上为避开视口边缘的约 360px 非模态浮层，手机为底部模态弹层；移除月历下方常驻卡，保持背景滚动位置。弹层展示完整标题、正文及更新时间，标题与正文相同只展示一次但不改写保存值，保留发布标记、权限、并发版本及未保存保护。清空同时移除标题和正文，保留版本记录。

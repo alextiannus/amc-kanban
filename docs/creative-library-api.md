@@ -1,5 +1,11 @@
 # 公共创意库搜索与品牌添加接口
 
+## MM 日期推荐与灵感库补录
+
+Kanban 后台调用 Content 内部服务 `POST /v1/content-library/calendar-match`，传入品牌 ID、日期备注标题与正文、品牌排除的来源以及可选库版本。Content 在已审核、可用原作中召回候选并用现有模型核对证据，返回库版本和最多三条带来源 ID、固定版本、摘要指纹、原文证据、适用理由与改编提示的推荐。零匹配返回补录说明，服务或模型异常通过错误状态返回。`POST /v1/content-library/calendar-pins` 批量复核最多三个来源。两项接口沿用服务鉴权。
+
+灵感库工作台调用 `GET /v1/lab/inspiration-calendar-gaps`，由当前用户的模块读权、录入权及可见品牌范围限定待办。支持 after 游标分页。点「录入参考视频」进入现有录入流程。保存和审核仍按灵感库原有流程执行；相应日期重算成功后待办自动消失。
+
 ## 品牌创意浏览筛选（2026-12-01，本地实现）
 
 MM 主入口读取 `GET /api/brands/:id/ai/brainstorm?library=1&view=first&sort=created_desc&usage=unreplicated`。平台单选，`curation=new,hot,potential` 多选取并集，可叠加 `tagIds`、`scriptTypeIds`。排序支持 `created_desc`、`updated_desc`、`published_desc`、`published_asc` 和 `recommended`。发布时间为空时沿用 Content 入库时间。复刻状态支持 `unreplicated`、`replicated`、`all`，以当前品牌有效副本为准。仅收藏或选用仍可在未复刻列表找到。

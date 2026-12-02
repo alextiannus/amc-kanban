@@ -15,6 +15,10 @@ try{
  assert.equal((await inboxState(ids[0],brands[0],{key,action:'remind'})).claimed,false)
  assert.equal(Object.keys((await inboxState(ids[1],brands[1])).controls).length,0)
  await assert.rejects(()=>inboxState(ids[1],brands[0]),(e:any)=>e.status===404)
+ const monthly='calendar_matches:'+brands[0]+':2026-12:result-1'
+ await inboxState(ids[0],brands[0],{key:monthly,action:'read'})
+ assert((await inboxState(ids[0],brands[0])).controls[monthly].readAt)
+ assert.equal((await inboxState(ids[1],brands[1])).controls[monthly],undefined)
  const before='brand_idea:read-before-remind';await inboxState(ids[0],brands[0],{key:before,action:'read'});assert.equal((await inboxState(ids[0],brands[0],{key:before,action:'remind'})).claimed,false)
  const snooze='action:snoozed';await inboxState(ids[0],brands[0],{key:snooze,action:'snooze'});assert.equal((await inboxState(ids[0],brands[0],{key:snooze,action:'remind'})).claimed,false)
  const global=await prisma.notification.create({data:{userId:ids[0],type:'INFO',title:'Global',message:'Global fixture'}})

@@ -106,7 +106,7 @@ export function conversationFrom(content:string,intent:ConversationIntent){
     else delete value.suggestedReplies
   }
   if(value.annualBudget&&!checkPlanningBudget(value.annualBudget).balanced)throw nativeError('annual_budget_unbalanced')
-  return value as {interviewDraft?:InterviewDraft;planningProgress?:{stage:PlanningScope['stage'];summary:string};uiAction?:UiAction;suggestedReplies?:string[];planningDraft?:PlanningDraft;annualBudget?:PlanningBudget;kind:'conversation';brandId:string;content:string;contextDigest:string;title?:string}
+  return value as {calendarReferences?:import('./calendar-references').CalendarReference[];interviewDraft?:InterviewDraft;planningProgress?:{stage:PlanningScope['stage'];summary:string};uiAction?:UiAction;suggestedReplies?:string[];planningDraft?:PlanningDraft;annualBudget?:PlanningBudget;kind:'conversation';brandId:string;content:string;contextDigest:string;title?:string}
 }
 export function conversationInput(body:any){
   let calendarContext:import('../calendarNoteContext').CalendarContext|undefined

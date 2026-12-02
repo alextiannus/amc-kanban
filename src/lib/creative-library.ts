@@ -24,7 +24,7 @@ function pinned(body:any){
 async function currentSource(sourceId:string,load=contentLibraryRequest,projection?:'media'){return load('library-source',{creativeId:sourceId,...(projection?{projection}:{})})}
 function checkPin(raw:any,body:any){if(raw.creativeId!==body.sourceId||raw.sourceRevision!==body.sourceRevision||raw.sourceDigest!==body.sourceDigest)throw nativeError('creative_source_changed',409)}
 const usableSource=(raw:any)=>!!sourceMediaLocation(raw.originalVideoUrl)||!!creativeSourceScript(raw).trim()
-async function libraryDislikes(db:any,brandId:string){
+export async function libraryDislikes(db:any,brandId:string){
   const knowledge=await db.brandKnowledge.findUnique({where:{brandId},select:{marketingSolution:true,brandPlan:true}})
   return readDislikedCreativeSources(db,brandId,creativeWorkspace(knowledge))
 }

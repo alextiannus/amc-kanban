@@ -5,7 +5,7 @@ export async function inboxState(userId:string,brandId:string|undefined,body?:an
  if(!brandId&&!await db.user.findFirst({where:{id:userId,status:'ACTIVE'},select:{id:true}}))throw Object.assign(new Error('Not found'),{status:404})
  let claimed=false
  if(body){
-  if(typeof body.key!=='string'||body.key.length>240||! /^(notification|action|brand_idea|weekly_summary):[^\s]+$/.test(body.key)||!['remind','read','done','snooze'].includes(body.action))throw Object.assign(new Error('Invalid inbox action'),{status:400})
+  if(typeof body.key!=='string'||body.key.length>240||! /^(notification|action|brand_idea|weekly_summary|calendar_matches):[^\s]+$/.test(body.key)||!['remind','read','done','snooze'].includes(body.action))throw Object.assign(new Error('Invalid inbox action'),{status:400})
   let receiptBrand=brandId||null
   if(body.key.startsWith('notification:')){
    const notification=await db.notification.findUnique({where:{id:body.key.slice('notification:'.length)}})
