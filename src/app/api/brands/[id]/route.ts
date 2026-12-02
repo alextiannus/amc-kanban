@@ -1,3 +1,4 @@
+import {brandBaseScopeIssues} from '@/lib/brand-base-scope'
 import { NextRequest, NextResponse } from 'next/server'
 import type { Prisma } from '@prisma/client'
 import { getSession } from '@/lib/auth'
@@ -108,6 +109,7 @@ export async function PATCH(request: Request, { params }: Params) {
   const body = await request.json()
   const { name, description, logoUrl, location, timezone, autoPilot, address, phone, website, industry, latitude, longitude, googlePlaceId } = body
 
+  if(typeof description==='string'&&brandBaseScopeIssues(description).length)return NextResponse.json({error:'brand_base_scope_violation'},{status:422})
   const nextDescription = description !== undefined
     ? (typeof description === 'string' ? description.trim() || null : description)
     : undefined
