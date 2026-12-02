@@ -76,6 +76,19 @@ try{
   callback=async()=>{throw Error('outage')}
   await api.runCalendarMatch()
   assert.equal((await month()).days[0].status,'error');assert.deepEqual(await api.calendarMatchSummaries('pilot'),[])
+  assert.equal((await month()).days[0].retryState,'scheduled')
+  for(let attempt=0;attempt<2;attempt++){
+    await db.exec(`update "CalendarNoteMatch" set "dueAt"=now() where "noteId"='legacy'`)
+    await api.runCalendarMatch()
+  }
+  assert.equal((await month()).days[0].retryState,'manual')
+  await api.queueCalendarMonth('user','pilot',calendar)
+  assert.equal((await month()).days[0].retryState,'scheduled')
+  callback=async()=>({revision:'3',items:[item],gap:''})
+  await api.runCalendarMatch()
+  callback=async()=>{throw Error('pins unavailable')}
+  assert.equal((await api.calendarMatchMonth('user','pilot',calendar,'2026-12-04')).days[0].retryState,'read_failed')
+  assert.equal((await month()).days[0].status,'matched')
   await db.exec(`update "CalendarNote" set title='',body='',version=5 where id='legacy'`)
   assert.equal((await month()).days.length,0);assert.equal(await api.runCalendarMatch(),false)
   assert(calendarReferenceRequest('按12月5日的要求推荐几个视频'))

@@ -11,13 +11,14 @@ import { validCalendarDate, validCalendarMonth } from './calendarNotes'
 
 type MatchItem = {sourceId:string;sourceRevision:string;sourceDigest:string;title:string;platform:string;evidence:string;reason:string;adaptation:string}
 type Result = {items?:MatchItem[];gap?:string;exclusions?:string}
-type Day = {id:string;date:string;title:string;body:string;status:string;result:Result|null;version:number;changedAt:Date|null}
+type Day = {id:string;date:string;title:string;body:string;status:string;result:Result|null;version:number;changedAt:Date|null;retryState:'scheduled'|'manual'|'read_failed'|null}
 type Job = {noteId:string;noteVersion:number;brandId:string;date:string;title:string;body:string;name:string;industry:string|null;description:string|null;libraryRevision:string|null;result:Result}
 
 export async function calendarMatchMonth(userId:string,brandId:string,month:string,date?:string) {
   if (!validCalendarMonth(month) || date!==undefined && (!validCalendarDate(date)||!date.startsWith(month+'-'))) throw nativeError('invalid_calendar_month',400)
   const access=await authorizeBrainstorm(userId,brandId)
-  const rows:Day[]=await prisma.$queryRaw`SELECT n.id,n.date,n.title,n.body,n.version,j.status,j.result,j."changedAt"
+  const rows:Day[]=await prisma.$queryRaw`SELECT n.id,n.date,n.title,n.body,n.version,j.status,j.result,j."changedAt",
+    CASE WHEN j.status='error' THEN CASE WHEN isfinite(j."dueAt") THEN 'scheduled' ELSE 'manual' END END AS "retryState"
     FROM "CalendarNote" n LEFT JOIN "CalendarNoteMatch" j ON j."noteId"=n.id
     WHERE n."brandId"=${brandId} AND n.date LIKE ${month+'-%'} AND n.body<>'' AND (${date??''}='' OR n.date=${date??''})
     ORDER BY n.date`
@@ -29,13 +30,14 @@ export async function calendarMatchMonth(userId:string,brandId:string,month:stri
     try{
       const {valid}=await contentLibraryRequest('calendar-pins',{items:selected.result.items.map(({sourceId,sourceRevision})=>({sourceId,sourceRevision}))})
       if(valid!==true)selected.status='pending'
-    }catch{selected.status='error'}
+    }catch{selected.status='error';selected.retryState='read_failed'}
   }
   const days=rows.map(r=>{
     const visible=(r.result?.items||[]).filter(i=>!dislikes.has(i.sourceId))
     const invalid=r.status==='matched' && visible.length!==r.result?.items?.length
     return {date:r.date,title:r.title,body:r.body,version:r.version,status:invalid&&!visible.length?'pending':r.status||'unmatched',
-      items:r.status==='matched'?visible:[],gap:r.status==='gap'?r.result?.gap||'':'',changedAt:r.changedAt}
+      items:r.status==='matched'?visible:[],gap:r.status==='gap'?r.result?.gap||'':'',changedAt:r.changedAt,
+      ...(r.retryState ? {retryState:r.retryState} : {})}
   })
   return {brandId,month,enabled:true,days,canPreview:access.canSearchLibrary}
 }
