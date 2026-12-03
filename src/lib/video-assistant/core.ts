@@ -66,6 +66,29 @@ export function projectRevision(p: any) {
 }
 const pathFor = (id: string) =>
   "/v1/lab/basic-video/drafts/" + encodeURIComponent(id);
+// A missing optional supplier estimate is not a free render. Only accept the
+// explicit unpriced response from the configured Seedance route, under the
+// existing AMC Credit contract. Other failures keep their original guard.
+function isSeedanceEstimateUnavailable(quote: any) {
+  const b = quote?.breakdown, g = b?.generation;
+  return b?.pricingConfigured === false && b.total === null &&
+    b.generationMode === "timeline" &&
+    !b.pricingContract && quote?.confirmation?.estimatedAmount === null &&
+    g?.configured === true && typeof g.profileId === "string" && !!g.profileId &&
+    typeof g.modelName === "string" &&
+    /^(?:s2[.]5|(?:[a-z0-9]+[-_/])*seedance(?:[-_/][a-z0-9.]+)*)$/i.test(g.modelName) &&
+    Array.isArray(b.items) && b.items.length > 0 &&
+    b.items.every((item: any) => item?.profileId === g.profileId &&
+      ((item.pricingConfigured === false && item.amount === null) ||
+        (item.pricingConfigured === true && Number.isFinite(item.amount) && item.amount >= 0))) &&
+    b.items.some((item: any) => item.pricingConfigured === false) &&
+    quote?.amcCredit?.chargePolicy === "reserve_settle_release" && quote.amcCredit.amount > 0;
+}
+function publicEstimate(quote: any, providerEstimateUnavailable: boolean) {
+  return quote ? { ...quote.confirmation, amcCredit: quote.amcCredit,
+    ...(providerEstimateUnavailable ? { providerEstimateUnavailable: true } : {}),
+  } : null;
+}
 export function createVideoAssistant(d: VideoDependencies) {
   async function read(actor: VideoActor, brandId: string, id: string) {
     await d.authorize(actor, brandId, "content.video-making.read");
@@ -175,6 +198,7 @@ export function createVideoAssistant(d: VideoDependencies) {
     if (projectRevision(p) !== input.expectedRevision)
       fail("video_revision_conflict");
     let quote: any = null;
+    let providerEstimateUnavailable = false;
     if (kind === "generation") {
       quote = await d.content(actor, "POST", pathFor(p.id) + "/estimate", {
         brandId: input.brandId,
@@ -185,11 +209,13 @@ export function createVideoAssistant(d: VideoDependencies) {
         quote.amcCredit.unit !== "AMC Credit"
       )
         fail("video_credit_estimate_unavailable", 422);
+      providerEstimateUnavailable = isSeedanceEstimateUnavailable(quote);
+      const priced = quote?.breakdown?.pricingConfigured === true &&
+        Number.isFinite(quote?.confirmation?.estimatedAmount) &&
+        quote.confirmation.estimatedAmount >= 0;
       if (
-        quote?.breakdown?.pricingConfigured !== true ||
-        !Number.isFinite(quote?.confirmation?.estimatedAmount) ||
-        quote.confirmation.estimatedAmount < 0 ||
-        !quote.confirmation.id ||
+        (!priced && !providerEstimateUnavailable) ||
+        typeof quote?.confirmation?.id !== "string" || !quote.confirmation.id ||
         !(Date.parse(quote.confirmation.expiresAt) > d.now())
       )
         fail("video_pricing_unavailable", 422);
@@ -207,6 +233,7 @@ export function createVideoAssistant(d: VideoDependencies) {
       state: "awaiting_input",
       revision: projectRevision(p),
       quote,
+      providerEstimateUnavailable,
       expiresAt:
         kind === "generation"
           ? quote.confirmation.expiresAt
@@ -227,12 +254,12 @@ export function createVideoAssistant(d: VideoDependencies) {
         d.origin +
         "/video-assistant/confirm/" +
         encodeURIComponent(approval.id),
-      estimate: quote
-        ? { ...quote.confirmation, amcCredit: quote.amcCredit }
-        : null,
+      estimate: publicEstimate(quote, providerEstimateUnavailable),
       instructions:
         kind === "generation"
-          ? "Ask the user to open confirmationUrl and review this script/materials and price. Only the signed-in human can start generation; never claim it has started."
+          ? providerEstimateUnavailable
+            ? "The Seedance supplier estimate is currently unavailable, not zero. Ask the user to open confirmationUrl and explicitly approve the current materials and AMC Credit usage without that supplier estimate. Only the signed-in human can start generation."
+            : "Ask the user to open confirmationUrl and review this script/materials and price. Only the signed-in human can start generation; never claim it has started."
           : "Ask the user to open confirmationUrl, watch the current video and approve it. Never approve for the user.",
     };
   }
@@ -436,9 +463,7 @@ export function createVideoAssistant(d: VideoDependencies) {
       id: row.id,
       kind: v.kind,
       expiresAt: v.expiresAt,
-      estimate: v.quote
-        ? { ...v.quote.confirmation, amcCredit: v.quote.amcCredit }
-        : null,
+      estimate: publicEstimate(v.quote, v.providerEstimateUnavailable === true),
       project: project(p),
       previews:
         v.kind === "final"
@@ -453,10 +478,12 @@ export function createVideoAssistant(d: VideoDependencies) {
               }))
           : [],
       instructions:
-        "Confirm only if the script, material rights, brand facts and price/current video are correct.",
+        v.providerEstimateUnavailable === true
+          ? "Review the script, material rights and AMC Credit usage. The Seedance supplier estimate is unavailable, not zero."
+          : "Confirm only if the script, material rights, brand facts and price/current video are correct.",
     };
   }
-  async function confirm(actor: VideoActor, id: string) {
+  async function confirm(actor: VideoActor, id: string, acknowledgeUnavailableProviderEstimate = false) {
     const row = await d.get(id),
       v = row?.value;
     if (v?.kind === "publication" && d.posts) return d.posts.confirm(actor, id);
@@ -472,6 +499,9 @@ export function createVideoAssistant(d: VideoDependencies) {
       "content.video-making." + (v.kind === "final" ? "update" : "generate"),
     );
     await read(actor, v.brandId, v.projectId);
+    if (v.kind === "generation" && v.providerEstimateUnavailable === true &&
+      !acknowledgeUnavailableProviderEstimate)
+      fail("video_provider_estimate_ack_required", 400);
     return durable(
       actor,
       v.brandId,

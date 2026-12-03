@@ -12,6 +12,7 @@ const messages: Record<string, string> = {
   video_confirmation_not_found:
     "找不到这条确认记录，请使用原对话中的入口，并登录同一账号。",
   video_final_review_required: "请先观看并确认当前成片，再下载视频。",
+  video_provider_estimate_ack_required: "请在确认页面核对点数用量，并明确选择继续制作。",
   video_pricing_unavailable: "当前制作费用尚未确认，请稍后重新估价。",
   video_credit_estimate_unavailable:
     "当前 AMC Credit 用量尚未确认，请先更新制作服务的费用回执。",

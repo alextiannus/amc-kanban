@@ -18,7 +18,7 @@ export async function POST(request:Request,{params}:Context){
  try{
   const p=await authenticateRequest(request);if(!p||p.source!=='session')return Response.json({error:'请登录 AMC 后继续。'},{status:401,headers})
   const body=await request.json().catch(()=>null)
-  if(body?.confirmed!==true||Object.keys(body).some(k=>k!=='confirmed'))return Response.json({error:'请确认当前内容。'},{status:400,headers})
-  return Response.json(await videoAssistant.confirm({userId:p.userId,authVersion:p.authVersion},(await params).id),{headers})
+  if(body?.confirmed!==true||Object.keys(body).some(k=>k!=='confirmed'&&k!=='acknowledgeUnavailableProviderEstimate')||(body.acknowledgeUnavailableProviderEstimate!==undefined&&body.acknowledgeUnavailableProviderEstimate!==true))return Response.json({error:'请确认当前内容。'},{status:400,headers})
+  return Response.json(await videoAssistant.confirm({userId:p.userId,authVersion:p.authVersion},(await params).id,body.acknowledgeUnavailableProviderEstimate===true),{headers})
  }catch(e){return Response.json({error:videoAssistantMessage(e)},{status:(e as any)?.status||503,headers})}
 }

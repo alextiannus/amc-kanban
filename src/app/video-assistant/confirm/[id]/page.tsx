@@ -58,7 +58,12 @@ export default function VideoConfirmation({
       const r = await fetch(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ confirmed: true }),
+        body: JSON.stringify({
+          confirmed: true,
+          ...(data?.estimate?.providerEstimateUnavailable === true
+            ? { acknowledgeUnavailableProviderEstimate: true }
+            : {}),
+        }),
       });
       const d = await r.json();
       if (!r.ok) throw Error(d.error || "请稍后重试。");
@@ -213,13 +218,17 @@ export default function VideoConfirmation({
           ))}
           {data.estimate && (
             <div className="my-4 rounded-xl bg-slate-50 p-4">
-              <p>
-                预计制作成本：{data.estimate.estimatedAmount}{" "}
-                {data.estimate.currency}
-              </p>
+              {data.estimate.providerEstimateUnavailable === true ? (
+                <p>Seedance 的供应商成本暂无法估算，不代表免费。AMC 点数仍按现有规则记录。</p>
+              ) : (
+                <p>
+                  预计制作成本：{data.estimate.estimatedAmount}{" "}
+                  {data.estimate.currency}
+                </p>
+              )}
               <p className="mt-1 text-sm text-slate-600">
                 本次生成使用 {data.estimate.amcCredit.amount} AMC
-                Credit；按现有账单规则结算。
+                Credit。
               </p>
             </div>
           )}
@@ -244,7 +253,9 @@ export default function VideoConfirmation({
                     ? "确认账号、内容与排期，提交发布"
                     : data.kind === "final"
                       ? "确认成片并保存到素材库"
-                      : "确认当前内容与费用，开始制作"}
+                      : data.estimate?.providerEstimateUnavailable === true
+                        ? "确认内容与点数用量，仍然开始制作"
+                        : "确认当前内容与费用，开始制作"}
               </button>
             </>
           ) : (
