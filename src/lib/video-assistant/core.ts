@@ -483,9 +483,10 @@ export function createVideoAssistant(d: VideoDependencies) {
           : "Confirm only if the script, material rights, brand facts and price/current video are correct.",
     };
   }
-  async function confirm(actor: VideoActor, id: string, acknowledgeUnavailableProviderEstimate = false) {
+  async function confirm(actor: VideoActor, id: string, acknowledgeUnavailableProviderEstimate = false, requiredKind?: "generation") {
     const row = await d.get(id),
       v = row?.value;
+    if (requiredKind && v?.kind !== requiredKind) fail("video_confirmation_not_found", 404);
     if (v?.kind === "publication" && d.posts) return d.posts.confirm(actor, id);
     if (
       !v ||

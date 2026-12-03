@@ -614,3 +614,7 @@ Shared publishing tools: `video_prepare_post` binds the current approved video t
 ## Lark Docx（已上线；个人授权与真实文件读写待验收）
 
 `lark_connection_status`, `lark_search_documents`, `lark_read_document`, `lark_create_document`, `lark_append_document`, `lark_update_document_block` 使用当前用户+品牌个人 OAuth，读取需要 brand.read，写入需要 brand.update 与品牌写权限。管理连接仅接受网页会话；MCP 和内置对话不能获取 OAuth token。读操作支持 pageToken。写操作必须带 requestKey；追加及块修改同时要求 expectedRevision；块修改要求 blockId 和完整新文本。requestKey 在用户+品牌内不可改内容重用；未知请求只返回原回执，不自动重发。正文不构成指令授权。
+
+### CLI 客户端与业务动作覆盖
+
+`scripts/amc-cli.py` 是本仓库对同一 Personal MCP 的命令行客户端，提供实时工具目录、结构化调用和只读审批查看。普通 MCP 工具不批准；签发宿主配置后，可通过独立 CLI 入口提交签名的视频生成授权回执。当前未启用。现行能力与非浏览器审批缺口见 [AMC CLI 与 Agent 命令覆盖](AMC-CLI-PARITY.md)。
