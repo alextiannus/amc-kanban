@@ -1215,6 +1215,7 @@ Release sequence: Content delegation deployment, Kanban Prisma migration and con
 - `src/lib/email.ts`：nodemailer 封装（sendEmail / sendPasswordResetEmail / sendWelcomeEmail）
 - `GET/PATCH /api/admin/system-config`：支持 SMTP 读写（密码始终脱敏）；未提交密码时保留原值。Gmail 应用专用密码仅在去空白后为16个英文字母时去除分组空白；其他 SMTP 密码不做该转换。发送时复用同一归一规则以兼容已保存的分组值。
 - `POST /api/admin/email/test`：测试邮件 API（Admin-only）
+- `POST /api/admin/message-templates/[id]/test`：模板测试邮件。SUBSCRIPTION_SUCCESS 测试必须附报价 PDF，复用正式 quotation 计算和渲染器，以当前 Essential 目录价格和明确 TEST 样例编号生成，不新建或激活真实订阅。正文明确样例，成功回执包含附件名称、MIME 与字节数；其他模板测试保持原行为。此测试验证发信与附件，不替代真实MM提交订阅的持久化报价/去重验收。
 
 **前端**：
 - `EmailConfigPanel.tsx`：已保存密码只显示“已设置，留空保持不变”，输入值为空；眼睛仅切换本次新输入的明文与隐藏，不获取历史密码，保存成功后清空新输入。未保存修改时禁用测试并提示先保存。Gmail 提示在实际 SMTP 发件账号中生成应用专用密码；已配置标识只代表有配置，不宣称认证成功。保留 SSL/TLS 与测试邮件功能。
