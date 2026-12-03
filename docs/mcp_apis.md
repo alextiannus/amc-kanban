@@ -617,4 +617,4 @@ Shared publishing tools: `video_prepare_post` binds the current approved video t
 
 ### CLI 客户端与业务动作覆盖
 
-`scripts/amc-cli.py` 是本仓库对同一 Personal MCP 的命令行客户端，提供实时工具目录、结构化调用和只读审批查看。不增加服务端权限，不提供审批提交动作。现行能力与非浏览器审批缺口见 [AMC CLI 与 Agent 命令覆盖](AMC-CLI-PARITY.md)。
+`scripts/amc-cli.py` 是本仓库对同一 Personal MCP 的命令行客户端，提供实时工具目录、结构化调用和只读审批查看。普通 MCP 工具不批准；签发宿主配置后，可通过独立 CLI 入口提交签名的视频生成授权回执。当前未启用。现行能力与非浏览器审批缺口见 [AMC CLI 与 Agent 命令覆盖](AMC-CLI-PARITY.md)。

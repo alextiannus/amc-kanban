@@ -4,6 +4,9 @@ on:
     paths:
       - 'scripts/amc-cli.py'
       - 'scripts/test-amc-cli.py'
+      - 'scripts/test-amc-cli-approval.mjs'
+      - 'src/lib/video-assistant/**'
+      - 'src/app/api/video-assistant/confirm/**'
       - '.github/workflows/amc-cli.yml'
 permissions:
   contents: read
@@ -15,4 +18,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
       - run: PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-amc-cli.py
+      - run: node scripts/test-amc-cli-approval.mjs

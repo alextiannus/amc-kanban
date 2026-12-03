@@ -47,6 +47,14 @@ class CliTest(unittest.TestCase):
             with self.assertRaises(cli.CliError):
                 cli.run(argparse.Namespace(command='approval-inspect', approval_id='https://example.com/'))
 
+    def test_cli_confirms_only_with_an_external_receipt(self):
+        args=argparse.Namespace(command='approval-confirm', approval_id='a1', receipt='-')
+        with patch.object(cli,'request',return_value={'state':'submitted'}) as fetch, patch('sys.stdin',io.StringIO('{"receipt":"signed.fixture"}')):
+            self.assertEqual(cli.run(args)['state'],'submitted')
+            fetch.assert_called_once_with('/api/video-assistant/confirm/a1/cli',{'receipt':'signed.fixture'})
+        with patch('sys.stdin',io.StringIO('{"confirmed":true}')):
+            with self.assertRaises(cli.CliError): cli.run(args)
+
     def test_rpc_errors_and_tool_error(self):
         with patch.object(cli,'request',return_value={'jsonrpc':'2.0','id':1,'error':{'code':422}}):
             with self.assertRaises(cli.CliError): cli.rpc('tools/list', {})
