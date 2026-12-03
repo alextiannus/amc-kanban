@@ -110,9 +110,9 @@ export const VIDEO_TOOLS = {
     shape: project,
   },
   video_request_generation: {
-    title: "确认视频制作费用",
+    title: "确认视频制作",
     description:
-      "Estimate the current video and return a human confirmation URL. The assistant cannot approve or submit paid generation. Ask the user to open the URL, review script/material rights and price, and confirm. After confirmation use video_get_project.",
+      "Estimate the current video and return a human confirmation URL. The assistant cannot approve or submit paid generation. Ask the user to open the URL, review script/material rights, the AMC Credit usage and the available supplier estimate, and confirm. For eligible Seedance jobs without a supplier estimate, disclose that the estimate is unknown, not free. After confirmation use video_get_project.",
     permission: "content.video-making.generate",
     effect: "write",
     shape: versioned,
