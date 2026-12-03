@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { VideoActor, createVideoAssistant } from "./core";
+import type { PersonalVideoActor, VideoActor, createVideoAssistant } from "./core";
 const id = z.string().trim().min(1).max(200);
 const requestKey = z.string().regex(/^[a-zA-Z0-9_-]{8,100}$/);
 const base = { brandId: id },
@@ -196,4 +196,35 @@ export function registerVideoTools(
       },
     );
   }
+}
+
+
+// Kept outside the autonomous conversation catalogue. This is an explicit
+// Personal MCP operation, not an approval-minting tool for in-app models.
+export function registerPersonalVideoSubmission(
+  server: McpServer, resolveActor: () => Promise<PersonalVideoActor | null>, service: VideoService,
+) {
+  server.registerTool("video_submit_generation", {
+    title: "提交 Seedance 视频渲染",
+    description: "Explicitly submit the current owned Seedance timeline draft when the user has asked to render this revision. Requires a personal credential, existing generate permission, a stable request key and spending bounds; if the Seedance estimate is unknown the user must have authorized proceeding without it. Never use during background planning. Read video_get_project for provider acceptance, never repeat unknown writes. Does not review or publish.",
+    inputSchema: z.object({
+      ...versioned,
+      maxAmcCredits: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+      allowUnknownSupplierEstimate: z.literal(true).optional(),
+      supplierLimit: z.object({ amount: z.number().nonnegative().finite(), currency: z.string().regex(/^[A-Z]{3}$/) }).strict().optional(),
+    }).strict(),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  }, async input => {
+    try {
+      const actor = await resolveActor();
+      if (!actor) throw Object.assign(Error("video_personal_credential_required"), { status: 401 });
+      const result = await service.submitGeneration(actor, input);
+      return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result,
+        isError: !result.ok && result.state !== "reconciliation_required" };
+    } catch (error) {
+      const err = error as {message?: string; status?: number};
+      const result = {ok: false, error: err.message?.startsWith("video_") ? err.message : "video_submission_failed", status: err.status || 503};
+      return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result, isError: true };
+    }
+  });
 }
