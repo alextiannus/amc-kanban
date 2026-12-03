@@ -48,3 +48,6 @@ python3 scripts/test-amc-cli.py
 服务端仅接受 `POST /api/video-assistant/confirm/{id}/cli`。现有 Personal API Key 持有人还须是指定试点用户；请求 JSON 只含 `receipt`。宿主把授权声明 JSON 编码成无填充 base64url，对该 ASCII 字符串做 Ed25519 签名；回执为 `payload.signature`，签名同样用无填充 base64url。声明含 `iss=amc-generation-approval-v1`、`aud=amc-video-generation`、`sub`（AMC 用户）、`authVersion`、`approvalId`、`brandId`、`projectId`、`revision`、`inputHash`、`quoteId`、`credits`、`supplierEstimate`、`currency`、`allowUnknown`、UTC 秒级 `iat/exp`；最长有效 5 分钟。供应商估价缺失必须为 null 且独立明确同意。所签项目/估价必须与当前真实审批一致。复用原确认的持久执行记录和 Content 防重复提交保障。
 
 配置：`AMC_CLI_GENERATION_APPROVAL_PUBLIC_KEY`（Ed25519 SPKI PEM 公钥）和 `AMC_CLI_GENERATION_APPROVAL_USER_ID`。私钥只存在于经独立确认的审批宿主，不进入 AMC 服务、代理、测试凭据或 CLI。仅使用临时测试签名进行隔离回归，不能用它开启生产。先在真实宿主验明用户、审批展示内容和权限，再部署验证；不把隔离回执当真实视频任务。
+
+## 与 UI 同权的 Seedance 提交试点（未开启）
+`approval-submit APPROVAL_ID` 使用既有身份、角色与品牌权限，复用同一批准记录及幂等执行。配置 `AMC_DELEGATED_SEEDANCE_GRANT` 由有权管理员设置，绑定一个凭据 ID、用户与认证版本、审批 ID、品牌、项目、修订、AMC 点数上限、供应商金额上限、币种、未知费用授权及截止。未配置、撤销、过期或超出范围均拒绝。非 Seedance、跨品牌、发布和最终审核不能走此通道。保留既有 UI 和签名通道。部署代码不等于开启委托或完成渲染。

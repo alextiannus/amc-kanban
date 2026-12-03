@@ -12,10 +12,11 @@ registerHooks({
     if (specifier === "@/lib/video-assistant/cli-approval") {
       return next(new URL("../src/lib/video-assistant/cli-approval.ts", import.meta.url).href, context);
     }
+    if (specifier === "@/lib/video-assistant/delegated-seedance") return next(new URL("../src/lib/video-assistant/delegated-seedance.ts", import.meta.url).href, context);
     return next(specifier, context);
   },
 });
-const user = { userId: "owner", authVersion: 4, source: "api_key" };
+const user = { userId: "owner", authVersion: 4, credentialId: "credential-1", source: "api_key" };
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 const keys = publicKey.export({ type: "spki", format: "pem" });
 const now = Math.floor(Date.now() / 1000);
@@ -29,15 +30,16 @@ const preview = {
   id: "one", kind: "generation",
   project: { projectId: "p", brandId: "b", revision: "rev-1" },
   estimate: { id: "quote-1", inputHash: "hash-1", amcCredit: { amount: 300, unit: "AMC Credit" },
-              estimatedAmount: null, currency: "USD", providerEstimateUnavailable: true },
+              estimatedAmount: null, currency: "USD", providerEstimateUnavailable: true, breakdown: {generation:{configured:true, profileId:"model-1",modelName:"doubao-seedance-2-5"}} },
 };
 globalThis.testPrincipal = r => r.headers.get("authorization") ? user : null;
 let calls = 0;
 globalThis.testVideoAssistant = {
   async preview() { return preview; },
-  async confirm(actor, id, unknown, requiredKind) {
+  async confirm(actor, id, unknown, requiredKind, grantId) {
     assert.deepEqual(actor, { userId: "owner", authVersion: 4 });
     assert.deepEqual([id, unknown, requiredKind], ["one", true, "generation"]);
+    assert.ok(grantId === undefined || grantId === "grant-1");
     calls++;
     return { state: "submitted" };
   },
@@ -75,3 +77,22 @@ assert.equal(result.status, 200);
 assert.equal((await result.json()).state, "submitted");
 assert.equal(calls, 1);
 console.log("PASS real CLI route with independently signed fixture and invalid authorization/scope cases");
+
+const grant = { id:"grant-1", userId:"owner", credentialId:"credential-1", authVersion:4, approvalId:"one", brandId:"b", projectId:"p", revision:"rev-1", profileId:"model-1", modelName:"doubao-seedance-2-5", maxCredits:300, maxSupplierAmount:0, currency:"USD", allowUnknown:true, expiresAt:now+120 };
+const delegated = { delegated:true };
+assert.equal((await post(delegated)).status,503);
+for(const change of [{userId:"other"},{credentialId:"other"},{authVersion:3},{approvalId:"other"},{expiresAt:now-1}]) {
+ process.env.AMC_DELEGATED_SEEDANCE_GRANT=JSON.stringify({...grant,...change});
+ assert.equal((await post(delegated)).status,403);
+}
+for(const change of [{brandId:"other"},{revision:"new"},{projectId:"other"},{profileId:"other"},{modelName:"other"},{maxCredits:299},{currency:"SGD"},{allowUnknown:false}]) {
+ process.env.AMC_DELEGATED_SEEDANCE_GRANT=JSON.stringify({...grant,...change});
+ assert.equal((await post(delegated)).status,409);
+}
+process.env.AMC_DELEGATED_SEEDANCE_GRANT=JSON.stringify(grant);
+assert.equal((await post(delegated,false)).status,401);
+assert.equal((await post({delegated:true,receipt:"x"})).status,400);
+assert.equal(calls,1);
+assert.equal((await post(delegated)).status,200);
+assert.equal(calls,2);
+console.log("PASS delegated real route: approved request only, no key/budget/brand/model/scope expansion");

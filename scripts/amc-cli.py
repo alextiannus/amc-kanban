@@ -112,9 +112,11 @@ def input_object(filename):
 def run(args):
     if args.command == 'tools':
         return tool_catalog()
-    if args.command == 'approval-confirm':
+    if args.command in ('approval-confirm', 'approval-submit'):
         if not re.fullmatch(r'[a-zA-Z0-9_-]{1,128}', args.approval_id):
             raise CliError('Supply the AMC approval ID, not a URL.')
+        if args.command == "approval-submit":
+            return request("/api/video-assistant/confirm/" + args.approval_id + "/cli", {"delegated": True})
         data = input_object(args.receipt)
         if set(data) != {'receipt'} or not isinstance(data['receipt'], str):
             raise CliError('Supply the signed approval receipt as JSON. The CLI never issues a receipt.')
@@ -154,6 +156,8 @@ def main(argv=None):
     call.add_argument('--execute', action='store_true', help='allow dispatch of a non-read-only or unclassified tool; not approval')
     review = sub.add_parser('approval-inspect', help='read an existing approval; never confirms it')
     review.add_argument('approval_id')
+    submit = sub.add_parser('approval-submit', help='submit an AMC Seedance request using existing scoped delegation')
+    submit.add_argument('approval_id')
     confirm = sub.add_parser('approval-confirm', help='execute a video approval already signed by the authorized host')
     confirm.add_argument('approval_id')
     confirm.add_argument('--receipt', required=True, help='JSON file or - for stdin; never put the receipt in argv')

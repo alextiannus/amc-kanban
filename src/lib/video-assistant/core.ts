@@ -483,7 +483,7 @@ export function createVideoAssistant(d: VideoDependencies) {
           : "Confirm only if the script, material rights, brand facts and price/current video are correct.",
     };
   }
-  async function confirm(actor: VideoActor, id: string, acknowledgeUnavailableProviderEstimate = false, requiredKind?: "generation") {
+  async function confirm(actor: VideoActor, id: string, acknowledgeUnavailableProviderEstimate = false, requiredKind?: "generation", delegationId?: string) {
     const row = await d.get(id),
       v = row?.value;
     if (requiredKind && v?.kind !== requiredKind) fail("video_confirmation_not_found", 404);
@@ -531,6 +531,7 @@ export function createVideoAssistant(d: VideoDependencies) {
         return {
           ok: true,
           postHandoff,
+          ...(delegationId ? { authorization: { mode: "delegated", grantId: delegationId } } : {}),
           projectId: v.projectId,
           state: v.kind === "generation" ? "submitted" : "approved",
           result: v.kind === "generation" ? project(result) : result,
