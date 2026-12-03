@@ -12,6 +12,7 @@
 import nodemailer from 'nodemailer'
 import { lookup } from 'node:dns/promises'
 import { prisma } from './prisma'
+import { normalizeSmtpPassword, smtpFailureDetails } from './smtpCredentials'
 import {
   SUBSCRIPTION_TERMS_FILENAMES,
   getSubscriptionTermsPdf,
@@ -44,6 +45,9 @@ export interface EmailResult {
   success: boolean
   messageId?: string
   error?: string
+  errorCode?: string
+  smtpStatus?: number
+  enhancedStatus?: string
   deliveryState?: 'NOT_SENT' | 'UNKNOWN'
 }
 
@@ -90,7 +94,7 @@ export async function getSmtpConfig(): Promise<SmtpConfig | null> {
       port: config.smtpPort ?? 465,
       secure: config.smtpSecure ?? true,
       user: config.smtpUser ?? '',
-      password: config.smtpPassword ?? '',
+      password: normalizeSmtpPassword(config.smtpHost, config.smtpPassword ?? ''),
       from: config.smtpFrom,
       fromName: config.smtpFromName ?? 'AMC Staff',
     }
@@ -151,10 +155,11 @@ export async function sendEmail(options: SendEmailOptions): Promise<EmailResult>
     // Nodemailer reports idle socket timeouts as command CONN even after DATA.
     // Only its explicit connection/greeting timeout messages prove no mail was sent.
     const idleTimeout = err?.code === 'ETIMEDOUT' && !['Connection timeout', 'Greeting never received'].includes(err?.message)
-    console.error('[email] Send failed', { code: err?.code, command: err?.command, idleTimeout })
+    const failure = smtpFailureDetails(err, smtp.host)
+    console.error('[email] Send failed', { code: err?.code, command: err?.command, idleTimeout, errorCode: failure.errorCode, smtpStatus: failure.smtpStatus, enhancedStatus: failure.enhancedStatus })
     const beforeData = ['CONN', 'EHLO', 'HELO', 'STARTTLS', 'AUTH', 'API', 'MAIL FROM', 'RCPT TO'].some(command => String(err?.command || '').startsWith(command))
     const rejected = Number(err?.responseCode) >= 400 && Number(err?.responseCode) <= 599
-    return { success: false, error: 'SMTP send failed', deliveryState: !idleTimeout && (beforeData || rejected) ? 'NOT_SENT' : 'UNKNOWN' }
+    return { success: false, ...failure, deliveryState: !idleTimeout && (beforeData || rejected) ? 'NOT_SENT' : 'UNKNOWN' }
   }
 }
 

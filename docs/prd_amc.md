@@ -1205,7 +1205,7 @@ Release sequence: Content delegation deployment, Kanban Prisma migration and con
 - 可编辑字段：昵称（nickname）、邮箱（email）、系统角色（ADMIN/USER）
 
 **密码重置增强**：
-- 重置后 Toast 通知：SMTP 已配置则"邮件已发送"，否则"请手动发送密码"
+- 重置后提示依据实际 `emailSent` 结果；配置已保存不等于认证成功，SMTP 受理不等于收件箱送达。失败时显示安全错误原因并保留既有人工发送流程。
 - API 返回 `emailSent: boolean`
 
 ### 邮件通知模块
@@ -1213,17 +1213,17 @@ Release sequence: Content delegation deployment, Kanban Prisma migration and con
 **后端**：
 - `SystemConfig` 新增 7 个 SMTP 字段（`smtpHost/Port/User/Password/From/FromName/Secure`）
 - `src/lib/email.ts`：nodemailer 封装（sendEmail / sendPasswordResetEmail / sendWelcomeEmail）
-- `GET/PATCH /api/admin/system-config`：支持 SMTP 读写（密码掩码）
+- `GET/PATCH /api/admin/system-config`：支持 SMTP 读写（密码始终脱敏）；未提交密码时保留原值。Gmail 应用专用密码仅在去空白后为16个英文字母时去除分组空白；其他 SMTP 密码不做该转换。发送时复用同一归一规则以兼容已保存的分组值。
 - `POST /api/admin/email/test`：测试邮件 API（Admin-only）
 
 **前端**：
-- `EmailConfigPanel.tsx`：SMTP 配置表单（含密码切换显示、SSL/TLS 选择、测试邮件）
+- `EmailConfigPanel.tsx`：已保存密码只显示“已设置，留空保持不变”，输入值为空；眼睛仅切换本次新输入的明文与隐藏，不获取历史密码，保存成功后清空新输入。未保存修改时禁用测试并提示先保存。Gmail 提示在实际 SMTP 发件账号中生成应用专用密码；已配置标识只代表有配置，不宣称认证成功。保留 SSL/TLS 与测试邮件功能。
 - 集成在 Admin → System 标签页（AI 配置面板之后）
 
 **技术原则**：
 - SMTP 凭证存于 DB，不写 Render 环境变量
-- 密码在 AuditLog 中始终掩码
-- 邮件失败不阻断主流程（non-blocking）
+- 密码在 AuditLog 中始终掩码；发信日志仅记录安全错误分类、SMTP状态码/增强状态码，不记录密码、认证载荷或重置链接。管理员测试区分认证拒绝、需应用专用密码、连接失败和投递结果不明。
+- 邮件失败不回滚密码重置申请；自助忘记密码接口使用 Next `after` 生命周期执行发信并记录安全状态，对账号存在性保持统一响应。登录页提示“请求已提交”，不把接口成功称为“邮件已发送”。
 
 ### 影响文件
 - `prisma/schema.prisma`：SystemConfig 新增 SMTP 字段（已 db push）

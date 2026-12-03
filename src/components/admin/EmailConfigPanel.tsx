@@ -10,7 +10,7 @@
  *   4. 发送测试邮件
  */
 
-import { useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Mail, Send, CheckCircle2, AlertCircle, Eye, EyeOff } from 'lucide-react'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -45,14 +45,17 @@ function ConfigInput({
 }) {
   const [show, setShow] = useState(false)
   const isPassword = type === 'password'
+  const inputId = useId()
+  useEffect(() => { if (!value) setShow(false) }, [value])
 
   return (
     <div className="space-y-1.5">
-      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest block">
+      <label htmlFor={inputId} className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest block">
         {label}
       </label>
       <div className="relative">
         <input
+          id={inputId}
           type={isPassword && !show ? 'password' : 'text'}
           value={value}
           onChange={e => onChange(e.target.value)}
@@ -63,7 +66,11 @@ function ConfigInput({
           <button
             type="button"
             onClick={() => setShow(s => !s)}
-            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+            disabled={!value}
+            aria-label={show ? '隐藏新输入的密码' : '显示新输入的密码'}
+            aria-pressed={show}
+            title={value ? (show ? '隐藏新输入的密码' : '显示新输入的密码') : '已保存的密码不会回显；输入新密码后可查看'}
+            className="absolute right-1 top-1/2 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {show ? <EyeOff size={14} /> : <Eye size={14} />}
           </button>
@@ -80,7 +87,7 @@ export default function EmailConfigPanel({ config, onSaved }: EmailConfigPanelPr
   const [host, setHost] = useState(config?.smtpHost ?? '')
   const [port, setPort] = useState(String(config?.smtpPort ?? '465'))
   const [user, setUser] = useState(config?.smtpUser ?? '')
-  const [password, setPassword] = useState(config?.smtpPassword ?? '')
+  const [password, setPassword] = useState('')
   const [from, setFrom] = useState(config?.smtpFrom ?? '')
   const [fromName, setFromName] = useState(config?.smtpFromName ?? '')
   const [secure, setSecure] = useState<boolean>(config?.smtpSecure ?? true)
@@ -93,6 +100,11 @@ export default function EmailConfigPanel({ config, onSaved }: EmailConfigPanelPr
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null)
 
   const isConfigured = !!(config?.smtpConfigured)
+  const hasSavedPassword = !!config?.smtpPassword
+  const hasUnsavedChanges = !!password || host !== (config?.smtpHost ?? '')
+    || (parseInt(port, 10) || null) !== (config?.smtpPort ?? 465)
+    || user !== (config?.smtpUser ?? '') || from !== (config?.smtpFrom ?? '')
+    || fromName !== (config?.smtpFromName ?? '') || secure !== (config?.smtpSecure ?? true)
 
   const handleSave = async () => {
     setSaving(true)
@@ -105,7 +117,7 @@ export default function EmailConfigPanel({ config, onSaved }: EmailConfigPanelPr
           smtpHost: host,
           smtpPort: parseInt(port, 10) || null,
           smtpUser: user,
-          smtpPassword: password,
+          ...(password ? { smtpPassword: password } : {}),
           smtpFrom: from,
           smtpFromName: fromName,
           smtpSecure: secure,
@@ -114,6 +126,8 @@ export default function EmailConfigPanel({ config, onSaved }: EmailConfigPanelPr
       const data = await res.json()
       if (res.ok) {
         setSaveResult({ ok: true, message: '邮件配置已保存' })
+        setPassword('')
+        setTestResult(null)
         onSaved({
           smtpHost: data.smtpHost,
           smtpPort: data.smtpPort,
@@ -135,7 +149,7 @@ export default function EmailConfigPanel({ config, onSaved }: EmailConfigPanelPr
   }
 
   const handleTestEmail = async () => {
-    if (!testEmail.trim()) return
+    if (!testEmail.trim() || hasUnsavedChanges || saving) return
     setTesting(true)
     setTestResult(null)
     try {
@@ -146,7 +160,7 @@ export default function EmailConfigPanel({ config, onSaved }: EmailConfigPanelPr
       })
       const data = await res.json()
       if (res.ok) {
-        setTestResult({ ok: true, message: `测试邮件已发送至 ${testEmail}` })
+        setTestResult({ ok: true, message: `邮件服务器已接收发往 ${testEmail} 的测试邮件，请检查收件箱及垃圾邮件。` })
       } else {
         setTestResult({ ok: false, message: data.error ?? '发送失败' })
       }
@@ -230,8 +244,10 @@ export default function EmailConfigPanel({ config, onSaved }: EmailConfigPanelPr
           value={password}
           onChange={setPassword}
           type="password"
-          placeholder="应用专用密码"
-          hint="Gmail 需使用应用专用密码"
+          placeholder={hasSavedPassword ? '已设置，留空保持不变' : '应用专用密码'}
+          hint={host.trim().toLowerCase() === 'smtp.gmail.com'
+            ? `请在 SMTP 用户名对应的 Google 账号（${user || '请先填写用户名'}）中生成应用专用密码；已保存密码不会回显。`
+            : '已保存密码不会回显；不修改时留空。'}
         />
         <ConfigInput
           label="发件人邮箱"
@@ -284,14 +300,15 @@ export default function EmailConfigPanel({ config, onSaved }: EmailConfigPanelPr
           />
           <button
             onClick={handleTestEmail}
-            disabled={testing || !testEmail.trim() || !isConfigured}
-            title={!isConfigured ? '请先保存 SMTP 配置' : undefined}
+            disabled={testing || saving || hasUnsavedChanges || !testEmail.trim() || !isConfigured}
+            title={hasUnsavedChanges ? '配置有修改，请先保存再测试' : !isConfigured ? '请先保存 SMTP 配置' : undefined}
             className="flex items-center gap-1.5 px-4 py-2 bg-slate-800 dark:bg-slate-700 hover:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl text-sm font-bold transition"
           >
             {testing ? <span className="animate-spin">⟳</span> : <Send size={14} />}
             {testing ? '发送中...' : '发送'}
           </button>
         </div>
+        {hasUnsavedChanges && <p className="mt-2 text-xs text-amber-600">配置有修改，请先保存再发送测试邮件。</p>}
         {testResult && (
           <div className={`mt-2 flex items-center gap-2 px-3 py-2 rounded-xl border text-xs ${
             testResult.ok
