@@ -121,7 +121,9 @@ export default function MessageTemplatesPanel() {
         throw new Error(errJson.error || 'Send test failed')
       }
 
-      setTestStatus({ type: 'success', message: `测试邮件成功发送至 ${testEmail}！` })
+      const receipt = await res.json()
+      const attachments = Array.isArray(receipt.attachments) ? receipt.attachments : []
+      setTestStatus({ type: 'success', message: `邮件服务器已接收发往 ${testEmail} 的测试邮件。${attachments.length ? `附件：${attachments.map((item: { filename: string }) => item.filename).join('、')}。` : ''}请检查收件箱。` })
     } catch (err: any) {
       console.error('Send test failed:', err)
       setTestStatus({ type: 'error', message: err?.message || '发送测试邮件失败，请确认SMTP配置' })
