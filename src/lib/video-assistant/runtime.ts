@@ -1,5 +1,6 @@
 import { videoReceipts } from "./receipt-store";
 import { createPostAssistant } from "./post-service";
+import { activeUserCredential } from "../auth-v2/api-key";
 import { prisma } from "../prisma";
 import { requireActorPermission } from "../role-permissions/delegation";
 import { signAccessIdentity } from "../role-permissions/token";
@@ -46,6 +47,11 @@ export const videoAssistant = createVideoAssistant({
   origin,
   authorize: async (...args) => {
     await authorize(...args);
+  },
+  async assertPersonalCredential(actor) {
+    if (!actor.credentialId || actor.authVersion === undefined ||
+      !await activeUserCredential(actor.userId, actor.credentialId))
+      throw Object.assign(Error("video_personal_credential_required"), { status: 401 });
   },
   async content(actor, method, path, body) {
     const response = await fetchVideoContent(actor, method, path, body);

@@ -1,5 +1,6 @@
 import { mediaDigest } from "./post-contract";
 export type VideoActor = { userId: string; authVersion?: number };
+export type PersonalVideoActor = VideoActor & { credentialId: string };
 export type Receipt = { id: string; value: any; created?: boolean };
 export type VideoDependencies = {
   authorize(
@@ -7,6 +8,7 @@ export type VideoDependencies = {
     brandId: string,
     permission: string,
   ): Promise<void>;
+  assertPersonalCredential?(actor: PersonalVideoActor): Promise<void>;
   content(
     actor: VideoActor,
     method: string,
@@ -69,16 +71,19 @@ const pathFor = (id: string) =>
 // A missing optional supplier estimate is not a free render. Only accept the
 // explicit unpriced response from the configured Seedance route, under the
 // existing AMC Credit contract. Other failures keep their original guard.
-function isSeedanceEstimateUnavailable(quote: any) {
+function isSeedanceTimelineQuote(quote: any) {
   const b = quote?.breakdown, g = b?.generation;
-  return b?.pricingConfigured === false && b.total === null &&
-    b.generationMode === "timeline" &&
-    !b.pricingContract && quote?.confirmation?.estimatedAmount === null &&
-    g?.configured === true && typeof g.profileId === "string" && !!g.profileId &&
+  return b?.generationMode === "timeline" && g?.configured === true &&
+    typeof g.profileId === "string" && !!g.profileId &&
     typeof g.modelName === "string" &&
     /^(?:s2[.]5|(?:[a-z0-9]+[-_/])*seedance(?:[-_/][a-z0-9.]+)*)$/i.test(g.modelName) &&
-    Array.isArray(b.items) && b.items.length > 0 &&
-    b.items.every((item: any) => item?.profileId === g.profileId &&
+    Array.isArray(b.items) && b.items.length > 0 && b.items.every((item: any) => item?.profileId === g.profileId);
+}
+function isSeedanceEstimateUnavailable(quote: any) {
+  const b = quote?.breakdown;
+  return isSeedanceTimelineQuote(quote) && b?.pricingConfigured === false && b.total === null &&
+    !b.pricingContract && quote?.confirmation?.estimatedAmount === null &&
+    b.items.every((item: any) =>
       ((item.pricingConfigured === false && item.amount === null) ||
         (item.pricingConfigured === true && Number.isFinite(item.amount) && item.amount >= 0))) &&
     b.items.some((item: any) => item.pricingConfigured === false) &&
@@ -123,6 +128,12 @@ export function createVideoAssistant(d: VideoDependencies) {
           subtitle: s.subtitle,
         })),
         lastError: p.lastError || null,
+        renderJobs: [...new Map<string, { id: string; status: string; providerTaskId?: string }>(
+          [...(p.segments || []).map((s: any) => s?.job), ...(p.shots || []).flatMap((s: any) => s?.jobs || [])]
+            .filter((job: any) => typeof job?.id === "string" && typeof job.status === "string")
+            .map((job: any) => [job.id, { id: job.id, status: job.status,
+              ...(typeof job.providerTaskId === "string" && job.providerTaskId ? { providerTaskId: job.providerTaskId } : {}) }]),
+        ).values()],
         assemblyStatus: p.assemblyJob?.status || null,
         libraryState: p.libraryState,
         instructions:
@@ -137,6 +148,7 @@ export function createVideoAssistant(d: VideoDependencies) {
     key: string,
     input: any,
     work: () => Promise<any>,
+    options?: { audit?: object },
   ) {
     const row = await d.reserve(
       hash([actor.userId, brandId, op, key]),
@@ -146,6 +158,7 @@ export function createVideoAssistant(d: VideoDependencies) {
         brandId,
         state: "reconciliation_required",
         operation: op,
+        ...options?.audit,
         projectId: input.projectId || null,
       },
     );
@@ -189,6 +202,77 @@ export function createVideoAssistant(d: VideoDependencies) {
       };
     }
   }
+  async function readGenerationQuote(actor: VideoActor, p: any) {
+    const quote = await d.content(actor, "POST", pathFor(p.id) + "/estimate", { brandId: p.brandId });
+    if (!Number.isFinite(quote?.amcCredit?.amount) || quote.amcCredit.amount < 0 ||
+      quote.amcCredit.unit !== "AMC Credit")
+      fail("video_credit_estimate_unavailable", 422);
+    const providerEstimateUnavailable = isSeedanceEstimateUnavailable(quote);
+    const priced = quote?.breakdown?.pricingConfigured === true &&
+      Number.isFinite(quote?.confirmation?.estimatedAmount) && quote.confirmation.estimatedAmount >= 0;
+    if ((!priced && !providerEstimateUnavailable) ||
+      typeof quote?.confirmation?.id !== "string" || !quote.confirmation.id ||
+      !(Date.parse(quote.confirmation.expiresAt) > d.now()))
+      fail("video_pricing_unavailable", 422);
+    return { quote, providerEstimateUnavailable };
+  }
+  const generationKey = (projectId: string, revision: string) => hash([projectId, revision]);
+  function generationReceipt(p: any, result: any) {
+    if (result?.id !== p.id || result.brandId !== p.brandId || result.createdBy !== p.createdBy)
+      fail("video_invalid_generation_receipt", 502);
+    const status = project(result);
+    const counts = status.progress?.shots;
+    const durableQueueEvidence = status.renderJobs.length > 0 ||
+      [counts?.queued, counts?.active, counts?.completed].some(n => typeof n === "number" && n > 0);
+    return {
+      ok: durableQueueEvidence,
+      state: durableQueueEvidence ? "submitted" : "reconciliation_required",
+      projectId: p.id,
+      result: status,
+      instructions: "Read the original project for provider job status. A Content queue receipt is not vendor acceptance or a finished video.",
+    };
+  }
+  async function submitGeneration(actor: PersonalVideoActor, input: {
+    brandId: string; projectId: string; expectedRevision: string; requestKey: string;
+    maxAmcCredits: number; allowUnknownSupplierEstimate?: true; supplierLimit?: { amount: number; currency: string };
+  }) {
+    if (!d.assertPersonalCredential) return fail("video_personal_credential_required", 401);
+    const checkCredential = d.assertPersonalCredential;
+    await checkCredential(actor);
+    await d.authorize(actor, input.brandId, "content.video-making.generate");
+    await read(actor, input.brandId, input.projectId);
+    return durable(actor, input.brandId, "personal_generation_request", input.requestKey, input, async () => {
+      const p = await read(actor, input.brandId, input.projectId);
+      if (projectRevision(p) !== input.expectedRevision) fail("video_revision_conflict");
+      const key = generationKey(p.id, input.expectedRevision);
+      const prior = await d.lookup(hash([actor.userId, p.brandId, "timeline_generation", key]));
+      if (prior) return prior.value.result || { ok: false, state: "reconciliation_required", projectId: p.id, requestId: prior.id };
+      if (p.status !== "draft" || p.progress?.stage !== "ready_to_submit") fail("video_not_ready");
+      const { quote, providerEstimateUnavailable } = await readGenerationQuote(actor, p);
+      if (!isSeedanceTimelineQuote(quote)) fail("video_direct_model_unavailable", 422);
+      if (quote.amcCredit.amount > input.maxAmcCredits) fail("video_credit_limit_exceeded", 422);
+      if (providerEstimateUnavailable) {
+        if (input.allowUnknownSupplierEstimate !== true) fail("video_provider_estimate_ack_required", 400);
+      } else if (!input.supplierLimit || input.supplierLimit.currency !== quote.confirmation.currency ||
+        quote.confirmation.estimatedAmount > input.supplierLimit.amount) {
+        fail("video_supplier_limit_exceeded", 422);
+      }
+      const latest = await read(actor, p.brandId, p.id);
+      if (projectRevision(latest) !== input.expectedRevision) fail("video_revision_conflict");
+      if (latest.status !== "draft" || latest.progress?.stage !== "ready_to_submit") fail("video_not_ready");
+      return durable(actor, p.brandId, "timeline_generation", key, { projectId: p.id, revision: input.expectedRevision }, async () => {
+        await checkCredential(actor);
+        const result = await d.content(actor, "POST", pathFor(p.id) + "/generate",
+          { brandId: p.brandId, confirmationId: quote.confirmation.id });
+        return { ...generationReceipt(p, result), estimate: {
+          amcCredit: quote.amcCredit,
+          estimatedAmount: quote.confirmation.estimatedAmount,
+          currency: quote.confirmation.currency,
+          providerEstimateUnavailable,
+        } };
+      }, { audit: { authorization: "personal_api", credentialId: actor.credentialId, requestKey: input.requestKey } });
+    });
+  }
   async function requestApproval(
     actor: VideoActor,
     input: any,
@@ -197,33 +281,12 @@ export function createVideoAssistant(d: VideoDependencies) {
     const p = await read(actor, input.brandId, input.projectId);
     if (projectRevision(p) !== input.expectedRevision)
       fail("video_revision_conflict");
-    let quote: any = null;
-    let providerEstimateUnavailable = false;
-    if (kind === "generation") {
-      quote = await d.content(actor, "POST", pathFor(p.id) + "/estimate", {
-        brandId: input.brandId,
-      });
-      if (
-        !Number.isFinite(quote?.amcCredit?.amount) ||
-        quote.amcCredit.amount < 0 ||
-        quote.amcCredit.unit !== "AMC Credit"
-      )
-        fail("video_credit_estimate_unavailable", 422);
-      providerEstimateUnavailable = isSeedanceEstimateUnavailable(quote);
-      const priced = quote?.breakdown?.pricingConfigured === true &&
-        Number.isFinite(quote?.confirmation?.estimatedAmount) &&
-        quote.confirmation.estimatedAmount >= 0;
-      if (
-        (!priced && !providerEstimateUnavailable) ||
-        typeof quote?.confirmation?.id !== "string" || !quote.confirmation.id ||
-        !(Date.parse(quote.confirmation.expiresAt) > d.now())
-      )
-        fail("video_pricing_unavailable", 422);
-    } else if (
-      p.finalInvalidatedAt ||
+    const { quote, providerEstimateUnavailable } = kind === "generation"
+      ? await readGenerationQuote(actor, p)
+      : { quote: null, providerEstimateUnavailable: false };
+    if (kind === "final" && (p.finalInvalidatedAt ||
       p.assemblyJob?.status !== "completed" ||
-      !p.assemblyJob.outputs?.some((o: any) => o.mimeType?.startsWith("video/"))
-    )
+      !p.assemblyJob.outputs?.some((o: any) => o.mimeType?.startsWith("video/"))))
       fail("video_not_ready");
     const value = {
       userId: actor.userId,
@@ -453,7 +516,9 @@ export function createVideoAssistant(d: VideoDependencies) {
       return d.posts.preview(actor, id);
     const { row, value: v, project: p } = await confirmation(actor, id, false);
     const execution = await d.lookup(
-      hash([actor.userId, v.brandId, "human_" + v.kind, id]),
+      v.kind === "generation" && isSeedanceTimelineQuote(v.quote)
+        ? hash([actor.userId, v.brandId, "timeline_generation", generationKey(v.projectId, v.revision)])
+        : hash([actor.userId, v.brandId, "human_" + v.kind, id]),
     );
     if (!execution) await confirmation(actor, id);
     return {
@@ -503,11 +568,14 @@ export function createVideoAssistant(d: VideoDependencies) {
     if (v.kind === "generation" && v.providerEstimateUnavailable === true &&
       !acknowledgeUnavailableProviderEstimate)
       fail("video_provider_estimate_ack_required", 400);
+    const timeline = v.kind === "generation" && isSeedanceTimelineQuote(v.quote);
+    if (timeline && !await d.lookup(hash([actor.userId, v.brandId, "timeline_generation", generationKey(v.projectId, v.revision)])))
+      await confirmation(actor, id);
     return durable(
       actor,
       v.brandId,
-      "human_" + v.kind,
-      id,
+      timeline ? "timeline_generation" : "human_" + v.kind,
+      timeline ? generationKey(v.projectId, v.revision) : id,
       { projectId: v.projectId, revision: v.revision },
       async () => {
         // Recheck immediately before dispatch. Content also binds confirmationId to its current inputHash.
@@ -524,6 +592,7 @@ export function createVideoAssistant(d: VideoDependencies) {
               : {}),
           },
         );
+        if (timeline) return generationReceipt({ id: v.projectId, brandId: v.brandId, createdBy: actor.userId }, result);
         const postHandoff =
           v.kind === "final" && d.posts
             ? await d.posts.attachRemembered(actor, v.brandId, v.projectId)
@@ -575,5 +644,5 @@ export function createVideoAssistant(d: VideoDependencies) {
       path: `/v1/lab/basic-video/drafts/${encodeURIComponent(p.id)}/assembly-jobs/${encodeURIComponent(p.assemblyJob.id)}/outputs/${encodeURIComponent(input.mediaId)}/download`,
     };
   }
-  return { call, preview, confirm, downloadTarget };
+  return { call, preview, confirm, submitGeneration, downloadTarget };
 }

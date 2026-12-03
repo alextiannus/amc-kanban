@@ -5,7 +5,7 @@ import { prepareCoverAssets, markDraftCover } from '../../asset-library/covers'
 import { createClassifiedAsset, updateAssetFiling } from '../../asset-library/filing'
 import {registerLarkTools} from '../../lark-documents/tools'
 import {larkDocuments} from '../../lark-documents/runtime'
-import {registerVideoTools} from '../../video-assistant/tools'
+import {registerPersonalVideoSubmission,registerVideoTools} from '../../video-assistant/tools'
 import {videoAssistant} from '../../video-assistant/runtime'
 import {readBrandInformation,updateBrandInformation} from '@/lib/brand-information'
 import { resolveDraftAccount, resolveDraftPlatformAccount, draftPlatform } from '@/lib/socialAccountPlaceholder'
@@ -316,6 +316,14 @@ export function createAmcMcpServer(auth: AuthPrincipal | string, credentialToken
     const p = agentApiKey ? await authenticateApiKey(agentApiKey) : await resolvePrincipal()
     return p ? {userId:p.userId, authVersion:p.authVersion} : null
   }, videoAssistant)
+
+  if (agentApiKey || typeof auth !== 'string' && auth.source === 'api_key') {
+    registerPersonalVideoSubmission(server, async () => {
+      const p = agentApiKey ? await authenticateApiKey(agentApiKey) : await resolvePrincipal()
+      return p?.source === 'api_key' && p.actorType === 'HUMAN' && p.credentialId
+        ? {userId: p.userId, authVersion: p.authVersion, credentialId: p.credentialId} : null
+    }, videoAssistant)
+  }
 
   // AMC-only inventory organization; no tool can manufacture human publication approval.
   for(const name of ['daily_publishing_status','daily_publishing_sources','daily_publishing_refill'] as const){

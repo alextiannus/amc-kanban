@@ -1205,7 +1205,7 @@ Release sequence: Content delegation deployment, Kanban Prisma migration and con
 - 可编辑字段：昵称（nickname）、邮箱（email）、系统角色（ADMIN/USER）
 
 **密码重置增强**：
-- 重置后提示依据实际 `emailSent` 结果；配置已保存不等于认证成功，SMTP 受理不等于收件箱送达。失败时显示安全错误原因并保留既有人工发送流程。
+- 重置后 Toast 通知：SMTP 已配置则"邮件已发送"，否则"请手动发送密码"
 - API 返回 `emailSent: boolean`
 
 ### 邮件通知模块
@@ -1213,18 +1213,17 @@ Release sequence: Content delegation deployment, Kanban Prisma migration and con
 **后端**：
 - `SystemConfig` 新增 7 个 SMTP 字段（`smtpHost/Port/User/Password/From/FromName/Secure`）
 - `src/lib/email.ts`：nodemailer 封装（sendEmail / sendPasswordResetEmail / sendWelcomeEmail）
-- `GET/PATCH /api/admin/system-config`：支持 SMTP 读写（密码始终脱敏）；未提交密码时保留原值。Gmail 应用专用密码仅在去空白后为16个英文字母时去除分组空白；其他 SMTP 密码不做该转换。发送时复用同一归一规则以兼容已保存的分组值。
+- `GET/PATCH /api/admin/system-config`：支持 SMTP 读写（密码掩码）
 - `POST /api/admin/email/test`：测试邮件 API（Admin-only）
-- `POST /api/admin/message-templates/[id]/test`：模板测试邮件。SUBSCRIPTION_SUCCESS 测试必须附报价 PDF，复用正式 quotation 计算和渲染器，以当前 Essential 目录价格和明确 TEST 样例编号生成，不新建或激活真实订阅。正文明确样例，成功回执包含附件名称、MIME 与字节数；其他模板测试保持原行为。此测试验证发信与附件，不替代真实MM提交订阅的持久化报价/去重验收。
 
 **前端**：
-- `EmailConfigPanel.tsx`：已保存密码只显示“已设置，留空保持不变”，输入值为空；眼睛仅切换本次新输入的明文与隐藏，不获取历史密码，保存成功后清空新输入。未保存修改时禁用测试并提示先保存。Gmail 提示在实际 SMTP 发件账号中生成应用专用密码；已配置标识只代表有配置，不宣称认证成功。保留 SSL/TLS 与测试邮件功能。
+- `EmailConfigPanel.tsx`：SMTP 配置表单（含密码切换显示、SSL/TLS 选择、测试邮件）
 - 集成在 Admin → System 标签页（AI 配置面板之后）
 
 **技术原则**：
 - SMTP 凭证存于 DB，不写 Render 环境变量
-- 密码在 AuditLog 中始终掩码；发信日志仅记录安全错误分类、SMTP状态码/增强状态码，不记录密码、认证载荷或重置链接。管理员测试区分认证拒绝、需应用专用密码、连接失败和投递结果不明。
-- 邮件失败不回滚密码重置申请；自助忘记密码接口使用 Next `after` 生命周期执行发信并记录安全状态，对账号存在性保持统一响应。登录页提示“请求已提交”，不把接口成功称为“邮件已发送”。
+- 密码在 AuditLog 中始终掩码
+- 邮件失败不阻断主流程（non-blocking）
 
 ### 影响文件
 - `prisma/schema.prisma`：SystemConfig 新增 SMTP 字段（已 db push）
@@ -2592,7 +2591,7 @@ Asset Lib增加月度拍摄清单查看与下载，展示月份、状态、图�
 
 AMC-MM 是第一方商家助手。对话与外部 Personal MCP 复用同一视频业务服务、严格工具 schema、当前用户/品牌权限、持久请求键及项目回执。先接入普通视频草稿、读取与恢复、版本化重写、费用估价/人工确认后提交、停止、最终审核和授权下载。Content 继续负责模型、素材、制作与合成；不经 MM UI 路由转发执行，也不修改 IAiC core。
 
-原生对话通过既有业务目录发现 video 组，调用相同 MCP 工具；模型工具不能自行授予费用或发布授权。真实用户可沿用会话认证、同源页面确认；有后台明确委托的同身份同品牌助手，可在 CLI 直接提交已绑定的 Seedance 生成请求，不要求重复点确认。服务重验角色、品牌、草稿版本、真实报价、额度、有效期和 Content 确认；两入口共用持久执行记录。若连续生成模式中已配置的单一 Seedance 路线返回明确的未配置供应商估价、有效 Content 确认和原有 AMC Credit 计量，仍可发起人工确认。页面将供应商估价标为暂不可用（不是免费），须由真实用户直接确认，或由该次委托明确允许未知成本，才提交；缺失或过期的确认、无效或不一致的估价、其他模型及权限限制仍按原规则处理。重复请求回放原回执；不确定结果保留待核对，不自动再次收费。成片审核前不交付下载；进度、成功、审核通过和已发布分别记录。遵守当前视频操作 grants 和品牌范围；Content 允许已通过中央鉴权的业务请求，不额外要求管理员身份，不新增角色授权。首版语言/时长/比例只使用服务实际支持值；同画面翻译沿用原能力，不假装新生成等于忠实翻译。
+AMC-MM 原生对话、网页及 CLI 均使用既有角色、品牌、项目归属与当前修订校验。普通对话可提出制作请求；持本人 Personal API Key 且已有生成权限的调用方，可显式提交当前 Seedance 时间轴草稿，不再需要网页点击、单片授权或额外签发配置。调用需指定本次 AMC Credit 上限，供应商估价未知时可明确继续，保持金额为未知而非零价，既有服务端计量与结算不变。已知估价不得超出请求中的同币种上限。提交复用实际模型配置、同一 Content 生成执行入口、服务端估价凭据和版本核对；同项目同版本的重复和并发提交回放原回执，不对结果未知的请求重发。无外部任务编号时不得称供应商已接单；成片审核、发布、品牌授权和其他模型流程不变。本轮待开发和验证。
 
 验收包含双入口同一业务合同、用户/品牌越权拒绝、内容变更使确认失效、并发和跨入口重复提交、断线恢复、最终审核及真实可用输出。模拟服务测试不等同付费成片/生产验收。历史记录 AMC-20261109-VIDEO-IMPLEMENTATION-003。
 

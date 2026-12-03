@@ -49,5 +49,16 @@ python3 scripts/test-amc-cli.py
 
 配置：`AMC_CLI_GENERATION_APPROVAL_PUBLIC_KEY`（Ed25519 SPKI PEM 公钥）和 `AMC_CLI_GENERATION_APPROVAL_USER_ID`。私钥只存在于经独立确认的审批宿主，不进入 AMC 服务、代理、测试凭据或 CLI。仅使用临时测试签名进行隔离回归，不能用它开启生产。先在真实宿主验明用户、审批展示内容和权限，再部署验证；不把隔离回执当真实视频任务。
 
-## 与 UI 同权的 Seedance 提交试点（未开启）
+## 兼容：单次授权 Seedance 提交（非日常路径）
 `approval-submit APPROVAL_ID` 使用既有身份、角色与品牌权限，复用同一批准记录及幂等执行。配置 `AMC_DELEGATED_SEEDANCE_GRANT` 由有权管理员设置，绑定一个凭据 ID、用户与认证版本、审批 ID、品牌、项目、修订、AMC 点数上限、供应商金额上限、币种、未知费用授权及截止。未配置、撤销、过期或超出范围均拒绝。非 Seedance、跨品牌、发布和最终审核不能走此通道。保留既有 UI 和签名通道。部署代码不等于开启委托或完成渲染。
+
+
+## 正常的 Seedance 直接渲染（待验证）
+
+`python3 scripts/amc-cli.py call video_submit_generation --input request.json --execute`。
+请求含 `brandId`、`projectId`、`expectedRevision`、`requestKey`、`maxAmcCredits`；
+供应商估价明确未知时传 `allowUnknownSupplierEstimate: true`。估价已知时提交时需给出
+`supplierLimit: {amount, currency}`，超额或币种不一致拒绝。只接受当前已配置的 Seedance
+时间轴路线，同一有效个人 API 凭据签发的用户须具备既有角色、品牌和草稿权限。
+原生对话的普通工具继续发起审批；明确的个人 API 执行不再要求二次网页审批。
+不放宽内容/品牌/发布权限；缺失估价以未知计，保留原计量。进度查原项目，不重发。
