@@ -11,7 +11,7 @@ const baseQuote:any = {confirmation:{id:'estimate-a', estimatedAmount:null, curr
   amcCredit:{amount:300,unit:'AMC Credit',chargePolicy:'reserve_settle_release'},breakdown:{generationMode:'timeline',
     generation:{profileId:'current',modelName:'S2.5',configured:true},items:[{profileId:'current',amount:null,pricingConfigured:false}],
     pricingConfigured:false,total:null}}
-let quote=baseQuote, dispatches=0, valid=true, denyWrite=false, lost=false, changed=false
+let quote=baseQuote, dispatches=0, assemblies=0, valid=true, denyWrite=false, lost=false, changed=false
 const rows=new Map<string,any>()
 const service=createVideoAssistant({
   origin:'https://amc.example',now:()=>Date.parse('2026-12-04T00:00Z'),
@@ -19,6 +19,7 @@ const service=createVideoAssistant({
   assertPersonalCredential:async a=>{if(!valid||a.credentialId!=='key1') throw Object.assign(Error('video_personal_credential_required'),{status:401})},
   content:async(_a,_m,path,body)=>{
     if(path.endsWith('/estimate')){if(changed) draft.scriptVersion='modified during estimate';return structuredClone(quote)}
+    if(path.endsWith('/assemble')){assemblies++;assert.deepEqual(body,{brandId:'b1',backgroundMusicMode:'off'});return {id:'assembly-1',status:'queued'}}
     if(!path.endsWith('/generate'))return structuredClone(draft)
     dispatches++
     if(lost)throw Error('network interrupted after request')
@@ -67,5 +68,17 @@ try {
   assert.equal(uncertain.structuredContent.state,'reconciliation_required')
   assert.equal((await submit('test-ambiguous-2')).structuredContent.state,'reconciliation_required')
   assert.equal(dispatches,2,'unknown response must not resubmit, even with a new key')
+  const assemble=(requestKey:string)=>client.callTool({name:'video_assemble_without_music',arguments:{
+    brandId:'b1',projectId:'p1',expectedRevision:projectRevision(draft),requestKey}}) as Promise<any>
+  assert.equal((await assemble('no-completed-render')).structuredContent?.error,'video_music_recovery_not_available')
+  draft.status='failed';draft.progress={stage:'failed',shots:{total:1,completed:1,queued:0,active:0,failed:0}}
+  draft.lastError={code:'OTHER'}
+  assert.equal((await assemble('non-music-error')).structuredContent?.error,'video_music_recovery_not_available')
+  draft.lastError={code:'BACKGROUND_MUSIC_BALANCE'}
+  const recover=await Promise.all([assemble('music-recovery-1'),assemble('music-recovery-2')])
+  assert.equal(assemblies,1)
+  assert(recover.some(r=>r.structuredContent?.assemblyId==='assembly-1'))
+  assert.equal((await assemble('music-recovery-replay')).structuredContent?.assemblyId,'assembly-1')
+  assert.equal(dispatches,2,'assembly must not call video generation')
   console.log('PASS explicit Personal MCP render: existing permissions, owner, revision, cost caps and unknown cost, shared browser/CLI dedup, uncertainty and genuine provider receipt projection')
 }finally{await client.close();await server.close()}

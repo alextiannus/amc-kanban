@@ -273,6 +273,34 @@ export function createVideoAssistant(d: VideoDependencies) {
       }, { audit: { authorization: "personal_api", credentialId: actor.credentialId, requestKey: input.requestKey } });
     });
   }
+  async function assembleWithoutMusic(actor: PersonalVideoActor, input: {
+    brandId: string; projectId: string; expectedRevision: string; requestKey: string;
+  }) {
+    const check = d.assertPersonalCredential;
+    if (!check) return fail("video_personal_credential_required", 401);
+    await check(actor);
+    await d.authorize(actor, input.brandId, "content.video-making.generate");
+    const p = await read(actor, input.brandId, input.projectId);
+    const key = generationKey(p.id, input.expectedRevision);
+    const earlier = await d.lookup(hash([actor.userId, p.brandId, "assemble_without_music", key]));
+    if (earlier) return earlier.value.result || {
+      ok: false, state: "reconciliation_required", requestId: earlier.id, projectId: p.id,
+    };
+    if (projectRevision(p) !== input.expectedRevision) fail("video_revision_conflict");
+    const count = p.progress?.shots;
+    if (p.status !== "failed" || p.lastError?.code !== "BACKGROUND_MUSIC_BALANCE" ||
+      !count?.total || count.total !== count.completed || count.active || count.queued || count.failed)
+      fail("video_music_recovery_not_available", 409);
+    return durable(actor, p.brandId, "assemble_without_music", key,
+      {projectId:p.id, revision:input.expectedRevision}, async () => {
+        await check(actor);
+        const result = await d.content(actor, "POST", pathFor(p.id) + "/assemble",
+          {brandId:p.brandId, backgroundMusicMode:"off"});
+        if (typeof result?.id !== "string" || !["queued","processing","completed"].includes(result.status))
+          fail("video_assembly_receipt_unavailable", 502);
+        return {ok:true, state:"assembly_queued", projectId:p.id, assemblyId:result.id, assemblyStatus:result.status};
+      }, {audit:{authorization:"personal_api", credentialId:actor.credentialId, requestKey:input.requestKey}});
+  }
   async function requestApproval(
     actor: VideoActor,
     input: any,
@@ -644,5 +672,5 @@ export function createVideoAssistant(d: VideoDependencies) {
       path: `/v1/lab/basic-video/drafts/${encodeURIComponent(p.id)}/assembly-jobs/${encodeURIComponent(p.assemblyJob.id)}/outputs/${encodeURIComponent(input.mediaId)}/download`,
     };
   }
-  return { call, preview, confirm, submitGeneration, downloadTarget };
+  return { call, preview, confirm, submitGeneration, assembleWithoutMusic, downloadTarget };
 }
