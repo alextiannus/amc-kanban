@@ -204,6 +204,24 @@ export function registerVideoTools(
 export function registerPersonalVideoSubmission(
   server: McpServer, resolveActor: () => Promise<PersonalVideoActor | null>, service: VideoService,
 ) {
+  server.registerTool("video_assemble_without_music", {
+    title:"复用镜头无配乐合成",
+    description:"Explicitly recover an owned video whose required background music failed for insufficient balance. Reuses completed shots, adds no music, approves nothing and does not publish.",
+    inputSchema:z.object(versioned).strict(),
+    annotations:{readOnlyHint:false, idempotentHint:true, destructiveHint:false, openWorldHint:false},
+  }, async input => {
+    try {
+      const actor=await resolveActor();
+      if (!actor) throw Object.assign(Error("video_personal_credential_required"),{status:401});
+      const result=await service.assembleWithoutMusic(actor,input);
+      return {content:[{type:"text",text:JSON.stringify(result)}],structuredContent:result,
+        isError:!result.ok && result.state!=="reconciliation_required"};
+    } catch(error) {
+      const err=error as {message?:string; status?:number};
+      const result={ok:false,error:err.message?.startsWith("video_") ? err.message : "video_assembly_failed",status:err.status||503};
+      return {content:[{type:"text",text:JSON.stringify(result)}],structuredContent:result,isError:true};
+    }
+  });
   server.registerTool("video_submit_generation", {
     title: "提交 Seedance 视频渲染",
     description: "Explicitly submit the current owned Seedance timeline draft when the user has asked to render this revision. Requires a personal credential, existing generate permission, a stable request key and spending bounds; if the Seedance estimate is unknown the user must have authorized proceeding without it. Never use during background planning. Read video_get_project for provider acceptance, never repeat unknown writes. Does not review or publish.",
