@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { ensureSystemConfig } from '@/lib/systemConfig'
 import { analysisContent, assetAnalysisContentConfig } from '@/lib/asset-analysis/content'
 import { isAmcOperator } from '@/lib/amcOperator'
+import { normalizeSmtpPassword } from '@/lib/smtpCredentials'
 
 function maskKey(key: string | null | undefined): string | null {
   if (!key) return null
@@ -117,7 +118,10 @@ export async function PATCH(request: Request) {
   const nextSmtpHost      = resolveField(body, 'smtpHost', current.smtpHost)
   const nextSmtpPort      = resolveIntField(body, 'smtpPort', current.smtpPort)
   const nextSmtpUser      = resolveField(body, 'smtpUser', current.smtpUser)
-  const nextSmtpPassword  = resolveField(body, 'smtpPassword', current.smtpPassword)
+  const rawSmtpPassword   = resolveField(body, 'smtpPassword', current.smtpPassword)
+  const nextSmtpPassword  = typeof rawSmtpPassword === 'string'
+    ? normalizeSmtpPassword(nextSmtpHost ?? current.smtpHost ?? '', rawSmtpPassword)
+    : rawSmtpPassword
   const nextSmtpFrom      = resolveField(body, 'smtpFrom', current.smtpFrom)
   const nextSmtpFromName  = resolveField(body, 'smtpFromName', current.smtpFromName)
   const nextSmtpSecure    = resolveBoolField(body, 'smtpSecure', current.smtpSecure)

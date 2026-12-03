@@ -704,8 +704,8 @@ export default function Login() {
                     <svg className="w-7 h-7 text-emerald-500" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></svg>
                   </div>
                   <div>
-                    <p className="text-sm font-bold text-slate-800">{t('邮件已发送！', 'Email Sent!')}</p>
-                    <p className="text-xs text-slate-500 mt-1">{t('若该邮箱已注册，您将收到一封含重置链接的邮件。链接有效期 15 分钟。', 'If this email is registered, you will receive a reset link valid for 15 minutes.')}</p>
+                    <p className="text-sm font-bold text-slate-800">{t('请求已提交', 'Request submitted')}</p>
+                    <p className="text-xs text-slate-500 mt-1">{t('若该邮箱已注册且邮件发送成功，请在收件箱或垃圾邮件中查找重置链接。链接有效期 15 分钟。', 'If this email is registered and sending succeeds, check your inbox or spam folder for a reset link valid for 15 minutes.')}</p>
                   </div>
                   <button
                     onClick={() => setShowForgotModal(false)}

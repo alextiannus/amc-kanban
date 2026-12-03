@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server'
+import { after, NextResponse } from 'next/server'
 import crypto from 'crypto'
 import { prisma } from '@/lib/prisma'
 import { sendResetPasswordLinkEmail } from '@/lib/email'
@@ -59,13 +59,27 @@ export async function POST(request: Request) {
 
     const resetLink = `${baseUrl}/reset-password/${rawToken}`
 
-    sendResetPasswordLinkEmail({
-      to: user.email,
-      nickname: user.nickname ?? user.email.split('@')[0],
-      resetLink,
-      expiresInMinutes: 15,
-      adminTriggered: false,
-    }).catch((err) => console.error('[forgot-password] email send failed:', err))
+    // Preserve the uniform response while keeping email work in Next's request lifecycle.
+    after(async () => {
+      try {
+        const emailResult = await sendResetPasswordLinkEmail({
+          to: user.email,
+          nickname: user.nickname ?? user.email.split('@')[0],
+          resetLink,
+          expiresInMinutes: 15,
+          adminTriggered: false,
+        })
+        if (!emailResult.success) {
+          console.error('[forgot-password] email not accepted', {
+            errorCode: emailResult.errorCode,
+            smtpStatus: emailResult.smtpStatus,
+            deliveryState: emailResult.deliveryState,
+          })
+        }
+      } catch {
+        console.error('[forgot-password] email task failed')
+      }
+    })
 
     return NextResponse.json({ ok: true })
   } catch (err) {
