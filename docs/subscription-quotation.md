@@ -44,8 +44,10 @@ MM 邮件替代规则（2026-10-29，本地修复，待发布）：MM 成功提�
 
 ## 在线订单与收款接口
 
+Stripe 事件目标选择账户的快照事件（snapshot events），并与当前服务端 SDK 的 API 版本 `2026-08-26.dahlia` 对齐。沙盒验收需从 AMC 创建真实测试订单，核对 Stripe 账单编号、币种、实收金额与本地履约记录。旧事件目标可能把订阅的 metadata 放在账单顶层的 `subscription_details`。识别到 AMC 标记后，Kanban 按账单编号重新读取 Stripe 当前对象，再按本地支付单和账期核账。
+
 Kanban 的两个订阅 POST 入口接受 `paymentMode=ONLINE`。可选的 `collection` 为 `once`（默认）、`annual_card` 或 `annual_paynow`。先以相同商品及优惠参数提交 `quoteOnly: true` 读取无副作用的 SGD 报价。年度模式须提交 `agreedToTerms: true`、`acceptedQuote`（首期及续约的分值与账单邮箱）和同一次购买重试复用的 `requestKey`。实际收款总额以服务端报价为准。成功返回支付单、订阅编号与 `checkoutUrl`，PayNow 年账单返回托管账单链接。已签约的续期按锁定价格开单。
 
 商户可通过 `GET /api/subscription/payments?brandId=…` 查询本人待支付或待开通记录，通过同一路由 POST 提交返回的支付单编号继续付款。其他订单类型使用 Kanban 的 `openPayment` 和 `paymentHandlers` 注册到账处理；授权、报价与履约属于业务订单，回调仅按本地支付单和账期核账。未接入通用支付的历史 Checkout 继续使用原确认路径。
 
-部署时先应用 `20261204170000_generic_payments` 的增量迁移，再更新 Kanban 与 MM。在 Kanban 配置 `STRIPE_SECRET_KEY`、`STRIPE_WEBHOOK_SECRET` 与对应环境的 `MM_PUBLIC_URL`。Stripe 端点 `/api/integrations/stripe/webhook` 订阅 checkout.session.completed、checkout.session.async_payment_succeeded、checkout.session.expired、invoice.finalized、invoice.paid、invoice.payment_failed、invoice.payment_action_required、customer.subscription.updated 和 customer.subscription.deleted。已收款但未完成开通的订单可重送对应的已签名 Stripe 事件。Stripe 沙箱与生产分别验收。
+部署时先应用 `20261204170000_generic_payments` 的增量迁移，再更新 Kanban 与 MM。在 Kanban 配置 `STRIPE_SECRET_KEY`、`STRIPE_WEBHOOK_SECRET` 与对应环境的 `MM_PUBLIC_URL`。AMC-NEW 正式账户的事件目标为 `https://amc-kanban.immedi.ai/api/integrations/stripe/webhook`，对应 Render 服务为 `amc-kanban-sg`。事件来源选择本账户（`@self`），订阅 checkout.session.completed、checkout.session.async_payment_succeeded、checkout.session.expired、invoice.finalized、invoice.paid、invoice.payment_failed、invoice.payment_action_required、customer.subscription.updated 和 customer.subscription.deleted。已收款但未完成开通的订单可重送对应的已签名 Stripe 事件。Stripe 沙箱与生产分别验收。

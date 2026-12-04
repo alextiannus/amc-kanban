@@ -43,8 +43,12 @@ export async function POST(request: Request) {
       }
     }
     if (['invoice.paid', 'invoice.finalized', 'invoice.payment_failed', 'invoice.payment_action_required'].includes(event.type)) {
-      const invoice = event.data.object as Stripe.Invoice
-      if (invoice.parent?.subscription_details?.metadata?.amc_payment) {
+      // Pre-Basil snapshot endpoints placed subscription_details on the invoice itself.
+      const invoice = event.data.object as Stripe.Invoice & {
+        subscription_details?: { metadata?: Stripe.Metadata | null } | null
+      }
+      const details = invoice.parent?.subscription_details ?? invoice.subscription_details
+      if (details?.metadata?.amc_payment) {
         await settleInvoice(stripe, await stripe.invoices.retrieve(invoice.id), paymentHandlers)
       }
     }

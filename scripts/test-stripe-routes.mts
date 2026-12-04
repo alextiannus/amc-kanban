@@ -44,6 +44,36 @@ test('signed webhook dispatch, independent business handler, legacy Checkout, in
   assert.equal((await send({}, true)).status, 200); assert.equal(legacyCalls, 1)
 })
 
+test('signed invoice snapshots route AMC invoices across endpoint API versions', async () => {
+  const client = new Stripe(sampleKey)
+  const fetched: string[] = []
+  const settled: string[] = []
+  class Provider {
+    webhooks = client.webhooks
+    invoices = { retrieve: async (id: string) => { fetched.push(id); return { id, status: 'paid' } } }
+  }
+  const { POST } = loadRoute('src/app/api/integrations/stripe/webhook/route.ts', {
+    stripe: { default: Provider }, '@/lib/prisma': {}, '@/lib/subscription/service': {},
+    '@/lib/payments/handlers': { paymentHandlers: {}, renewalHandlers: {} },
+    '@/lib/payments/settlement': { settleInvoice: (_: unknown, invoice: { id: string; status: string }) => {
+      assert.equal(invoice.status, 'paid'); settled.push(invoice.id)
+    } },
+  })
+  const details = { metadata: { amc_payment: 'fixture' } }
+  for (const invoice of [
+    { id: 'in_modern', parent: { subscription_details: details } },
+    { id: 'in_legacy', subscription_details: details },
+    { id: 'in_foreign', subscription_details: { metadata: {} } },
+  ]) {
+    const payload = JSON.stringify({ type: 'invoice.paid', data: { object: invoice } })
+    const signature = client.webhooks.generateTestHeaderString({ payload, secret: signingSecret })
+    const response = await POST(new Request('https://example.test/webhook', { method: 'POST', body: payload, headers: { 'stripe-signature': signature } }))
+    assert.equal(response.status, 200)
+  }
+  assert.deepEqual(fetched, ['in_modern', 'in_legacy'])
+  assert.deepEqual(settled, fetched)
+})
+
 test('cancel and resume change the Stripe yearly agreement and preserve the paid term', async () => {
   const end = new Date('2027-12-04T00:00:00Z')
   let cancelled = false, permitted = true, available = true
