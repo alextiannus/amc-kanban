@@ -1,3 +1,5 @@
+import { settleSession } from '@/lib/payments/settlement'
+import { BRAND_ORDER, fulfillBrandPayment } from '@/lib/subscription/onlinePayment'
 import { after, NextResponse } from 'next/server'
 import { getSession } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
@@ -35,6 +37,18 @@ export async function POST(request: Request) {
 
   if (checkout.id !== sub.paymentSessionId) {
     return NextResponse.json({ error: 'Checkout session does not match the subscription order' }, { status: 400 })
+  }
+
+  if (checkout.metadata?.amc_payment) {
+    const order = await prisma.paymentOrder.findUnique({ where: { id: checkout.metadata.amc_payment } })
+    if (order?.orderType !== BRAND_ORDER || order.orderId !== sub.id || order.ownerId !== session.user.id) {
+      return NextResponse.json({ error: 'Payment order mismatch' }, { status: 409 })
+    }
+    await settleSession(stripe, checkout, { [BRAND_ORDER]: fulfillBrandPayment })
+    const receipt = await prisma.paymentReceipt.findUnique({ where: { orderId_periodKey: { orderId: order.id, periodKey: 'first' } } })
+    if (!receipt?.fulfilledAt) return NextResponse.json({ error: 'Awaiting payment confirmation', paymentUrl: sub.paymentUrl }, { status: 409 })
+    const updated = await prisma.brandSubscription.findUniqueOrThrow({ where: { id: sub.id }, include: { brand: true } })
+    return NextResponse.json({ ok: true, subscription: updated, brand: updated.brand, agentId: null })
   }
 
   if (checkout.payment_status !== 'paid') {

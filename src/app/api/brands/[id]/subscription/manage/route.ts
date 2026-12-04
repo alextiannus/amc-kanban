@@ -1,3 +1,5 @@
+import Stripe from 'stripe'
+import { canAccessBrand } from '@/lib/auth-v2'
 import { NextResponse } from 'next/server'
 import { authenticateRequest } from '@/lib/auth-v2'
 import { canSessionAccessBrandProject } from '@/lib/brandAccess'
@@ -26,6 +28,19 @@ export async function POST(request: Request, { params }: Params) {
   })
   if (!subscription) return NextResponse.json({ error: 'No active subscription found.' }, { status: 404 })
 
+  if (action === 'schedule_cancel' || action === 'resume') {
+    if (!await canAccessBrand(principal, brandId, 'subscription.manage')) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    const order = await prisma.paymentOrder.findUnique({ where: { orderType_orderId: { orderType: 'brand_subscription', orderId: subscription.id } } })
+    if (order && order.mode !== 'once') {
+      if (!order.stripeSubscriptionId || !process.env.STRIPE_SECRET_KEY) return NextResponse.json({ error: 'Subscription synchronization pending' }, { status: 409 })
+      const stripe = new Stripe(process.env.STRIPE_SECRET_KEY)
+      try {
+        await stripe.subscriptions.update(order.stripeSubscriptionId, { cancel_at_period_end: action === 'schedule_cancel' })
+      } catch {
+        return NextResponse.json({ error: 'Stripe could not confirm the renewal change. Retry from subscription settings.' }, { status: 502 })
+      }
+    }
+  }
   if (action === 'schedule_cancel') {
     if (!subscription.contractEndDate) {
       return NextResponse.json({ error: 'The subscription has no contract end date. Please contact support.' }, { status: 409 })

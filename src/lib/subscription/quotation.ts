@@ -1,3 +1,4 @@
+import { sgdQuote } from './paymentQuote'
 import { createHash } from 'node:crypto'
 
 export type QuotationSnapshot = {
@@ -68,7 +69,7 @@ export function buildQuotation(input: {
   // package amount. Do not invent a historical list price or discount.
   const baseCents = originalCents - addonCents
   if (baseCents < 0) throw new Error('Quotation package amount does not reconcile')
-  const gstCents = Math.round(subtotalCents * 9 / 100)
+  const gstCents = sgdQuote(sub.totalDueUsd).gstCents
   const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Singapore', year: 'numeric', month: '2-digit', day: '2-digit' }).format(sub.createdAt).replaceAll('-', '')
   const suffix = createHash('sha256').update(sub.id).digest('hex').slice(0, 20).toUpperCase()
   return {

@@ -18,6 +18,7 @@ async function confirm({ mm = true, quote = false, metadataMm = false, newBrand 
   }
   const modules: Record<string, any> = {
     'next/server': { NextResponse: { json: (data: any, init?: ResponseInit) => Response.json(data, init) }, after: (fn: any) => after.push(fn) },
+    '@/lib/subscription/onlinePayment': {}, '@/lib/payments/settlement': {},
     '@/lib/auth': { getSession: async () => ({ user: { id: 'user' } }) },
     '@/lib/prisma': { prisma }, stripe: { default: Stripe },
     '@/lib/subscription/service': { activateSubscriptionByPaymentSession: async () => ({ ok: true, alreadyActive: true, subscription: sub }), createBrandForActivatedSubscription: async (input: any) => { brandCreations.push(input); return { ok: true, brand: { id: 'brand', name: 'Example', address: 'Fixture address' } } } },

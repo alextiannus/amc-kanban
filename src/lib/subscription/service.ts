@@ -187,6 +187,8 @@ export async function createBrandForActivatedSubscription(input: CreateBrandForS
 
   console.log(`[createBrand] starting $transaction brand.create (${Date.now() - t0}ms)`)
   const result = await prisma.$transaction(async (tx: any) => {
+    // A delayed payment confirmation can race the webhook or its retry.
+    await tx.$queryRaw`SELECT id FROM "BrandSubscription" WHERE id = ${input.subscriptionId} FOR UPDATE`
     const existingBrand = await tx.brand.findFirst({
       where: {
         ownerId: brandOwnerId,

@@ -2451,3 +2451,54 @@ model LarkOAuthState {
   @@index([userId, brandId])
   @@index([expiresAt])
 }
+
+model PaymentOrder {
+  id                   String   @id @default(cuid())
+  orderType            String
+  orderId              String
+  ownerId              String
+  mode                 String
+  currency             String
+  firstCents           Int
+  renewalCents         Int?
+  description          String
+  billingEmail         String
+  context              Json
+  stripeSubscriptionId String?  @unique
+  attempts             PaymentAttempt[]
+  receipts             PaymentReceipt[]
+  createdAt            DateTime @default(now())
+
+  @@unique([orderType, orderId])
+}
+
+model PaymentAttempt {
+  id           String       @id @default(cuid())
+  orderId      String
+  order        PaymentOrder @relation(fields: [orderId], references: [id])
+  number       Int
+  providerId   String?      @unique
+  url          String?
+  expired      Boolean      @default(false)
+  createdAt    DateTime     @default(now())
+
+  @@unique([orderId, number])
+}
+
+model PaymentReceipt {
+  id             String       @id @default(cuid())
+  orderId        String
+  order          PaymentOrder @relation(fields: [orderId], references: [id])
+  periodKey      String
+  providerId     String       @unique
+  expectedCents  Int
+  receivedCents  Int?
+  periodEnd      DateTime?
+  paidAt         DateTime?
+  actionUrl      String?
+  fulfilledAt    DateTime?
+  leaseUntil     DateTime?
+  createdAt      DateTime     @default(now())
+
+  @@unique([orderId, periodKey])
+}

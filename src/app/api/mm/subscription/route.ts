@@ -1,3 +1,5 @@
+import { subscriptionQuote, paymentChoice } from '@/lib/subscription/paymentQuote'
+import { consentMatches, brandPaymentContext, savePurchase, purchaseKey, subscriptionRequest, checkoutForPurchase, BRAND_ORDER } from '@/lib/subscription/onlinePayment'
 import { after, NextRequest, NextResponse } from 'next/server'
 import { getSession } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
@@ -104,9 +106,14 @@ export async function POST(request: NextRequest) {
     const paymentMode: 'ONLINE' | 'OFFLINE' | 'BILLING' =
       rawMode === 'OFFLINE' ? 'OFFLINE' : rawMode === 'BILLING' ? 'BILLING' : 'ONLINE'
     
-    const agreedToTerms = true // Auto-agree to terms for mobile app flow
     const termsVersion = DEFAULT_SUBSCRIPTION_TERMS_VERSION
 
+    if (paymentMode === 'ONLINE' && !body.quoteOnly && stripe) {
+      const id = await purchaseKey(session.user.id, body)
+      const existing = await prisma.paymentOrder.findUnique({ where: { orderType_orderId: { orderType: BRAND_ORDER, orderId: id } } })
+      if (existing && !consentMatches(existing, body.acceptedQuote)) return NextResponse.json({ error: 'This purchase already has a different agreed price' }, { status: 409 })
+      if (existing) return NextResponse.json(await checkoutForPurchase(stripe, id, new URL(request.url).origin))
+    }
     const selectedPlan = SUBSCRIPTION_PLANS.find((p) => p.id === planId)
     if (!selectedPlan) return NextResponse.json({ error: 'Invalid planId' }, { status: 400 })
 
@@ -166,6 +173,10 @@ export async function POST(request: NextRequest) {
     }
 
     const finalTotalDue = Math.max(0, Math.round(summary.totalDueUsd - promoDiscountAmount))
+    const quote = subscriptionQuote(planId, finalTotalDue, summary.recurringAfterDiscountUsd, quotationUser?.email || session.user.email || '',
+      summary.totalDueUsd, summary.oneTimeAddonsUsd + summary.recurringAddonsUsd * durationMonths)
+    if (body.quoteOnly === true) return NextResponse.json({ quote })
+
 
     if (pendingBrandName) {
       const { findOrCreateBrandOwnerAccount } = await import('@/lib/brandOwnerAccount')
@@ -199,7 +210,7 @@ export async function POST(request: NextRequest) {
             && candidate.planId === selectedPlan.id && candidate.durationMonths === summary.durationMonths
             && candidate.totalDueUsd === finalTotalDue && candidate.currency === 'SGD'
             && addonKey(candidate.selectedAddons) === addonKey(selectedAddons) ? candidate : null
-          if (existingPendingSub) {
+          if (existingPendingSub && paymentMode !== 'ONLINE' && candidate?.paymentProvider !== 'STRIPE') {
             console.log(`[MM-Sub] Reusing existing pending subscription: ${existingPendingSub.id}`)
             const rawRequestedMode = body.paymentMode ?? body.paymentMethod
             const isBillingRequest = rawRequestedMode === 'BILLING' || rawRequestedMode === 'invoice'
@@ -255,70 +266,93 @@ export async function POST(request: NextRequest) {
     const quotationBrandName = pendingBrandName || existingQuotationBrand?.name || ''
 
     console.log(`[MM-Sub] creating BrandSubscription (${Date.now() - t0}ms since start)`)
-    const pendingSub = await prisma.brandSubscription.create({
-      data: {
+    const purchaserId = session.user.id
+    const createOrder = async (db: Prisma.TransactionClient, id?: string) => {
+      const pendingSub = await db.brandSubscription.create({
+        data: {
+          ...(id ? { id } : {}),
           currency: 'SGD',
-        brandId,
-        planId: selectedPlan.id,
-        planName: selectedPlan.name,
-        durationMonths: summary.durationMonths,
-        billedMonths: summary.billedMonths,
-        monthlyBaseUsd: Math.round(summary.monthlyBaseUsd),
-        recurringAddonsUsd: summary.recurringAddonsUsd,
-        oneTimeAddonsUsd: summary.oneTimeAddonsUsd,
-        totalDueUsd: finalTotalDue,
-        status: 'PENDING',
-        paymentProvider: paymentMode === 'ONLINE' ? 'STRIPE' : paymentMode,
-        selectedAddons: selectedAddons as unknown as Prisma.InputJsonValue,
-        termsVersion,
-        termsAcceptedAt: new Date(),
-        createdById: session.user.id,
-      },
-    })
-    console.log(`[MM-Sub] BrandSubscription created: ${pendingSub.id}, status=${pendingSub.status} (${Date.now() - t0}ms)`)
-
-    if (campaignId) {
-      await prisma.campaignPromoCode.update({
-        where: { id: campaignId },
-        data: { usedCount: { increment: 1 } }
+          brandId,
+          planId: selectedPlan.id,
+          planName: selectedPlan.name,
+          durationMonths: summary.durationMonths,
+          billedMonths: summary.billedMonths,
+          monthlyBaseUsd: Math.round(summary.monthlyBaseUsd),
+          recurringAddonsUsd: summary.recurringAddonsUsd,
+          oneTimeAddonsUsd: summary.oneTimeAddonsUsd,
+          totalDueUsd: finalTotalDue,
+          status: 'PENDING',
+          paymentProvider: paymentMode === 'ONLINE' ? 'STRIPE' : paymentMode,
+          selectedAddons: selectedAddons as unknown as Prisma.InputJsonValue,
+          termsVersion,
+          termsAcceptedAt: new Date(),
+          createdById: purchaserId,
+        },
       })
-    }
+      console.log(`[MM-Sub] BrandSubscription created: ${pendingSub.id}, status=${pendingSub.status} (${Date.now() - t0}ms)`)
 
-    let targetUserId = session.user.id
-    if (brandId) {
-      const brandObj = await prisma.brand.findUnique({
-        where: { id: brandId },
-        select: { ownerId: true }
-      })
-      if (brandObj?.ownerId) targetUserId = brandObj.ownerId
-    }
-
-    if (finalReferredById) {
-      const targetUser = await prisma.user.findUnique({
-        where: { id: targetUserId },
-        select: { referredById: true }
-      })
-      if (targetUser && !targetUser.referredById) {
-        await prisma.user.update({
-          where: { id: targetUserId },
-          data: { referredById: finalReferredById }
+      if (campaignId) {
+        await db.campaignPromoCode.update({
+          where: { id: campaignId },
+          data: { usedCount: { increment: 1 } }
         })
       }
+
+      let targetUserId = purchaserId
+      if (brandId) {
+        const brandObj = await db.brand.findUnique({
+          where: { id: brandId },
+          select: { ownerId: true }
+        })
+        if (brandObj?.ownerId) targetUserId = brandObj.ownerId
+      }
+
+      if (finalReferredById) {
+        const targetUser = await db.user.findUnique({
+          where: { id: targetUserId },
+          select: { referredById: true }
+        })
+        if (targetUser && !targetUser.referredById) {
+          await db.user.update({
+            where: { id: targetUserId },
+            data: { referredById: finalReferredById }
+          })
+        }
+      }
+
+      if (promoCodeType) {
+        await db.promoCodeUsage.create({
+          data: {
+            userId: targetUserId,
+            codeUsed: promoCode || '',
+            codeType: promoCodeType,
+            referredById: promoCodeType === 'USER_INVITE' ? finalReferredById : null,
+            campaignCodeId: promoCodeType === 'CAMPAIGN_PROMO' ? campaignId : null,
+            subscriptionId: pendingSub.id,
+            discountAmount: Math.round(promoDiscountAmount)
+          }
+        })
+      }
+      return pendingSub
     }
 
-    if (promoCodeType) {
-      await prisma.promoCodeUsage.create({
-        data: {
-          userId: targetUserId,
-          codeUsed: promoCode || '',
-          codeType: promoCodeType,
-          referredById: promoCodeType === 'USER_INVITE' ? finalReferredById : null,
-          campaignCodeId: promoCodeType === 'CAMPAIGN_PROMO' ? campaignId : null,
-          subscriptionId: pendingSub.id,
-          discountAmount: Math.round(promoDiscountAmount)
-        }
+    if (paymentMode === 'ONLINE') {
+      if (!stripe) return NextResponse.json({ error: 'Stripe is not configured' }, { status: 503 })
+      let mode
+      try { mode = paymentChoice(body, quote) }
+      catch (error) { return NextResponse.json({ error: String(error) }, { status: 409 }) }
+      const context = brandPaymentContext(body, {
+        name: pendingBrandName, ownerEmail: resolvedOwnerEmail, location: pendingBrandLocation, timezone: pendingBrandTimezone,
+        description: pendingBrandDescription, address: pendingBrandAddress, originalTotal: summary.totalDueUsd,
+        client: isMmRequest ? 'mm' : 'kanban', returnPath: '/dashboard',
       })
+      const id = await purchaseKey(session.user.id, body)
+      await savePurchase(id, createOrder, subscriptionRequest(mode, session.user.id, selectedPlan.name, quote, context))
+      const checkout = await checkoutForPurchase(stripe, id, new URL(request.url).origin)
+      const quotation = await quotationFor(id, quotationBrandName, pendingBrandAddress, summary.totalDueUsd)
+      return NextResponse.json({ ...checkout, quotation })
     }
+    const pendingSub = await createOrder(prisma)
 
     if (paymentMode === 'BILLING') {
       // Kanban-originated requests (admin, brand owner on kanban) → activate immediately.
@@ -425,92 +459,13 @@ export async function POST(request: NextRequest) {
         quotation,
         ...buildOfflineInvoiceResponse({
           subscriptionId: pendingSub.id,
-          status: pendingSub.status,
+          status: 'PENDING',
           totalDueUsd: finalTotalDue,
         }),
       })
     }
 
-    if (!stripe) {
-      console.error('[MM-Sub] Stripe not configured')
-      return NextResponse.json({ error: 'Stripe is not configured on main server' }, { status: 503 })
-    }
-
-    console.log(`[MM-Sub] ONLINE path — creating Stripe checkout session (${Date.now() - t0}ms)`)  
-
-    const origin = request.headers.get('x-forwarded-host')
-      ? `${request.headers.get('x-forwarded-proto') || 'http'}://${request.headers.get('x-forwarded-host')}`
-      : new URL(request.url).origin
-    
-    // Check if called from mobile companion client (isMmRequest defined at top of handler)
-    const successRedirectUrl = isMmRequest ? 'https://amc-mm.immedi.ai/dashboard' : `${origin}/dashboard`
-
-    const pendingBrandParams = new URLSearchParams()
-    if (pendingBrandName) pendingBrandParams.set('newBrandName', pendingBrandName)
-    if (pendingBrandLocation) pendingBrandParams.set('newBrandLocation', pendingBrandLocation)
-    if (pendingBrandAddress) pendingBrandParams.set('newBrandAddress', pendingBrandAddress)
-    if (pendingBrandOwnerEmail) pendingBrandParams.set('newBrandOwnerEmail', pendingBrandOwnerEmail)
-
-    const pendingBrandQuery = pendingBrandParams.toString() ? `&${pendingBrandParams.toString()}` : ''
-    const successUrl = `${successRedirectUrl}?success=1&sid={CHECKOUT_SESSION_ID}&sub=${pendingSub.id}${brandId ? `&brandId=${encodeURIComponent(brandId)}` : ''}${pendingBrandQuery}`
-    const cancelUrl = `${successRedirectUrl}?canceled=1&sub=${pendingSub.id}${brandId ? `&brandId=${encodeURIComponent(brandId)}` : ''}${pendingBrandQuery}`
-
-    const lineItems: Stripe.Checkout.SessionCreateParams.LineItem[] = [
-      {
-        quantity: 1,
-        price_data: {
-          currency: 'sgd',
-          unit_amount: finalTotalDue * 100,
-          product_data: {
-            name: `AMC ${selectedPlan.name} x ${summary.durationMonths} months`,
-            description: `Billed months: ${summary.billedMonths}. Includes selected addons.`,
-          },
-        },
-      },
-    ]
-
-    const sessionCheckout = await stripe.checkout.sessions.create({
-      mode: 'payment',
-      success_url: successUrl,
-      cancel_url: cancelUrl,
-      line_items: lineItems,
-      metadata: {
-        subscriptionId: pendingSub.id,
-        clientType: isMmRequest ? 'mm' : 'kanban',
-        planId,
-        paymentMode,
-        durationMonths: String(summary.durationMonths),
-        discountPercent: String(summary.discountPercent),
-        pendingBrandName,
-        pendingBrandLocation,
-        pendingBrandDescription,
-        pendingBrandOwnerEmail,
-        pendingBrandTimezone,
-        pendingBrandAddress,
-        multiStoreQty: String(addonQuantities['multi_store'] ?? 0),
-      },
-    })
-
-    console.log(`[MM-Sub] Stripe checkout session created: ${sessionCheckout.id} (${Date.now() - t0}ms)`)
-
-    await prisma.brandSubscription.update({
-      where: { id: pendingSub.id },
-      data: {
-        paymentSessionId: sessionCheckout.id,
-        paymentUrl: sessionCheckout.url,
-      },
-    })
-
-    console.log(`[MM-Sub] ONLINE success, responding with checkoutUrl (${Date.now() - t0}ms)`)
-    const quotation = await quotationFor(pendingSub.id, quotationBrandName, pendingBrandAddress, summary.totalDueUsd)
-    return NextResponse.json({
-      quotation,
-      success: true,
-      subscriptionId: pendingSub.id,
-      checkoutSessionId: sessionCheckout.id,
-      checkoutUrl: sessionCheckout.url,
-    })
-
+    return NextResponse.json({ error: 'Unsupported payment mode' }, { status: 400 })
   } catch (err: any) {
     console.error('[MM-Sub] POST failed:', err)
     return NextResponse.json({ error: 'Internal Server Error', details: String(err) }, { status: 500 })

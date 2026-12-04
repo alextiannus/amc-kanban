@@ -4,13 +4,16 @@ import vm from 'node:vm'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import * as catalogue from '../src/lib/subscription/catalog.ts'
+import * as quotes from '../src/lib/subscription/paymentQuote.ts'
 import * as workflow from '../src/lib/subscription/workflow.ts'
 
 const compiled = ts.transpileModule(readFileSync('src/app/api/mm/subscription/route.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 async function run(options: { mode?: string; newBrand?: boolean; candidate?: any; noEmail?: boolean; unauthorized?: boolean; denied?: boolean; invalid?: boolean; stripeMissing?: boolean; stripeFailed?: boolean; brandFailed?: boolean; promo?: boolean; kanban?: boolean; quotationCompanyName?: unknown; quotationUen?: unknown } = {}) {
   const queue: any[] = [], after: (() => Promise<void>)[] = [], checkouts: any[] = [], created: any[] = []
+  let request: any
   let sub: any
   const prisma = {
+    paymentOrder: { findUnique: async () => null },
     user: { findUnique: async () => ({ email: options.noEmail ? '' : 'account@example.com', nickname: 'Account' }) },
     brand: { findFirst: async () => options.candidate ? { id: 'brand', name: 'Merchant', subscriptions: [options.candidate] } : null, findUnique: async () => ({ id: 'brand', name: 'Merchant', ownerId: 'user' }) },
     campaignPromoCode: { findUnique: async () => options.promo ? { id: 'promo', isActive: true, expiresAt: null, maxUses: null, discountType: 'PERCENT', discountValue: 10 } : null, update: async () => ({}) },
@@ -29,6 +32,16 @@ async function run(options: { mode?: string; newBrand?: boolean; candidate?: any
     '@/lib/auth': { getSession: async () => options.unauthorized ? null : { user: { id: 'user', email: 'account@example.com' } } },
     '@/lib/auth-v2': { authenticateRequest: async () => ({}), canAccessBrand: async () => !options.denied },
     '@/lib/prisma': { prisma }, '@prisma/client': {}, stripe: { default: Stripe },
+    '@/lib/subscription/paymentQuote': quotes,
+    '@/lib/subscription/onlinePayment': {
+      BRAND_ORDER: 'brand_subscription', brandPaymentContext: (_body: unknown, input: unknown) => input, purchaseKey: () => 'new-sub',
+      subscriptionRequest: (_mode: string, _owner: string, _name: string, quote: any) => quote,
+      savePurchase: async (id: string, create: any, quote: any) => { request = quote; await create(prisma, id) },
+      checkoutForPurchase: async (stripe: any, id: string) => {
+        const checkout = await stripe.checkout.sessions.create({ line_items: [{ price_data: { unit_amount: request.first.totalCents } }] })
+        return { success: true, subscriptionId: id, checkoutSessionId: checkout.id, checkoutUrl: checkout.url }
+      },
+    },
     '@/lib/subscription/catalog': catalogue, '@/lib/subscription/workflow': workflow,
     '@/lib/subscription/service': { createBrandForActivatedSubscription: async () => options.brandFailed ? { ok: false } : { ok: true, brand: { id: 'brand', name: 'Merchant' } } },
     '@/lib/brandOwnerAccount': { findOrCreateBrandOwnerAccount: async () => ({ ok: true, user: { id: 'user' } }) },
@@ -67,7 +80,7 @@ test('failed requests and non-MM clients do not queue quotation email', async ()
 test('discounted persisted order, response, online charge and quotation all use the same net amount', async () => {
   const result = await run({ mode: 'ONLINE', promo: true })
   assert.equal(result.created[0].totalDueUsd, 9540)
-  assert.equal(result.checkouts[0].line_items[0].price_data.unit_amount, 954000)
+  assert.equal(result.checkouts[0].line_items[0].price_data.unit_amount, 1039860)
   assert.equal(result.queue[0].originalTotal, 10600)
 })
 

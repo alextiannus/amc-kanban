@@ -1,3 +1,5 @@
+import { settleSession, settleInvoice } from '@/lib/payments/settlement'
+import { paymentHandlers, renewalHandlers } from '@/lib/payments/handlers'
 import { NextResponse } from 'next/server'
 import Stripe from 'stripe'
 import { activateSubscriptionByPaymentSession } from '@/lib/subscription/service'
@@ -33,6 +35,25 @@ export async function POST(request: Request) {
   }
 
   try {
+    if (event.type.startsWith('checkout.session.')) {
+      const checkout = event.data.object as Stripe.Checkout.Session
+      if (checkout.metadata?.amc_payment) {
+        await settleSession(stripe, checkout, paymentHandlers)
+        return NextResponse.json({ received: true })
+      }
+    }
+    if (['invoice.paid', 'invoice.finalized', 'invoice.payment_failed', 'invoice.payment_action_required'].includes(event.type)) {
+      const invoice = event.data.object as Stripe.Invoice
+      if (invoice.parent?.subscription_details?.metadata?.amc_payment) {
+        await settleInvoice(stripe, await stripe.invoices.retrieve(invoice.id), paymentHandlers)
+      }
+    }
+    if (event.type === 'customer.subscription.updated' || event.type === 'customer.subscription.deleted') {
+      const sub = event.data.object as Stripe.Subscription
+      const order = await prisma.paymentOrder.findUnique({ where: { stripeSubscriptionId: sub.id } })
+      const sync = order && renewalHandlers[order.orderType]
+      if (sync) await sync(order, await stripe.subscriptions.retrieve(sub.id))
+    }
     if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
       const session = event.data.object as Stripe.Checkout.Session
       if (session.id && session.payment_status === 'paid') {
