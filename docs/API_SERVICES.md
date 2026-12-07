@@ -393,6 +393,8 @@ MM 成功提交订阅后统一发送 Quotation，替代旧附服务条款的品�
 
 Run the endpoint regression with `node --import tsx scripts/test-creative-library-metrics.mts`.
 
+With `feedback: "like" | "dislike"` and a 1-based `page`, the same endpoint returns `{ items, total, page, pageSize, totalPages }` under the same date and brand filters. Each item contains the audit ID, brand name, original creative ID when available, and UTC action time. Feedback is ordered by action time and audit ID, newest first, with 20 events per page.
+
 职责：社媒发布、排期、帖子列表、PostFast/Google 直连路径。
 
 接口：

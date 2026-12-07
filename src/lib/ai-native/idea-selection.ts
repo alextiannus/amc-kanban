@@ -53,7 +53,7 @@ export async function admitBrandIdeas(userId:string,brandId:string,ideaId?:strin
    const next={...item,creativeBrowserSelection:{policy:CREATIVE_SELECTION_POLICY,reason:'like',by:userId,at:now.toISOString()},updatedAt:now.toISOString()}
    months[bucket]=months[bucket].map((i:any)=>i.id===item.id?next:i)
    await tx.$executeRaw`UPDATE amc_iaic.brand_ideas SET selected_at=COALESCE(selected_at,${now}),plan_id=${item.id},plan_month=${bucket} WHERE id::text=${row.id} AND brand_id=${brandId}`
-   await tx.auditLog.create({data:{actorId:userId,actorType:'HUMAN',action:'BRAND_IDEA_SELECTED',resourceType:'BrandCreative',resourceId:item.id,metadata:{brandId,reason:'like',ideaId:row.id,draftId,scheduledAt:null}}})
+   await tx.auditLog.create({data:{actorId:userId,actorType:'HUMAN',action:'BRAND_IDEA_SELECTED',resourceType:'BrandCreative',resourceId:item.id,metadata:{brandId,reason:'like',sourceId:row.source_id,ideaId:row.id,draftId,scheduledAt:null}}})
    selected.push({id:row.id,creativeId:item.id,month:bucket,draftId,replayed:false})
   }
   if(selected.some(i=>!i.replayed))await tx.brandKnowledge.update({where:{brandId},data:{marketingSolution:{...workspace,publishingCalendar:{...workspace.publishingCalendar,months}}}})

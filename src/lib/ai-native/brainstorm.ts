@@ -178,7 +178,7 @@ export async function decideSavedBrainstorm(userId:string,brandId:string,body:an
   if(creativeIsSelected(item)||sourceId&&entries.some(({item:other})=>other.id!==item.id&&creativeIsSelected(other)&&(creativeSourceId(other))===sourceId))throw nativeError('brainstorm_decision_changed',409)
   const at=new Date().toISOString(),next={...item,creativeBrowserDecision:{decision:body.decision,expectedRevision:body.expectedRevision,at,by:userId},...(body.decision==='like'?{creativeBrowserSelection:{policy:CREATIVE_SELECTION_POLICY,reason:'like',at,by:userId}}:{})}
   await tx.brandKnowledge.update({where:{brandId},select:{id:true},data:{marketingSolution:{...workspace,publishingCalendar:{...workspace.publishingCalendar,months:{...workspace.publishingCalendar.months,[month]:workspace.publishingCalendar.months[month].map((i:any)=>i.id===item.id?next:i)}}}}})
-  await tx.auditLog.create({data:{actorId:userId,actorType:'HUMAN',action:'RETURNED_CREATIVE_DECISION_SAVED',resourceType:'BrandCreative',resourceId:item.id,metadata:{brandId,month,decision:body.decision,expectedRevision:body.expectedRevision}}})
+  await tx.auditLog.create({data:{actorId:userId,actorType:'HUMAN',action:'RETURNED_CREATIVE_DECISION_SAVED',resourceType:'BrandCreative',resourceId:item.id,metadata:{brandId,month,sourceId:sourceId||null,decision:body.decision,expectedRevision:body.expectedRevision}}})
   return {ok:true,replayed:false,month,creativeId:item.id,decision:body.decision,expectedRevision:creativeDigest(next),version:0}
  })
 }
