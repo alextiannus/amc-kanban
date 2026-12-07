@@ -77,9 +77,10 @@ export default async function proxy(request: NextRequest) {
     pathname.startsWith('/uploads/') ||
     pathname.startsWith('/snapshots/')
   const isApiRoute = pathname.startsWith('/api')
+  const creativeLibraryMetrics = pathname === '/api/internal/creative-library-metrics'
 
   // Bind API work once; gateway/admin endpoints manage their own signed snapshots.
-  if (isApiRoute && !videoAssistantNonModel && !contentIdentity && !brandOperations && !engineeringNonModel && !savedProfileRead && !pathname.startsWith('/api/internal/access/') && !pathname.startsWith('/api/internal/global-text') && !pathname.startsWith('/api/internal/model-') && pathname !== '/api/internal/content-brand-voices' && !pathname.startsWith('/api/admin/')) {
+  if (isApiRoute && !videoAssistantNonModel && !contentIdentity && !brandOperations && !engineeringNonModel && !savedProfileRead && !creativeLibraryMetrics && !pathname.startsWith('/api/internal/access/') && !pathname.startsWith('/api/internal/global-text') && !pathname.startsWith('/api/internal/model-') && pathname !== '/api/internal/content-brand-voices' && !pathname.startsWith('/api/admin/')) {
     try {
       requestHeaders.set('x-amc-text-binding', signBinding(await currentBinding(request.headers.get('x-client-type') === 'mm' ? 'mm' : 'kanban')))
     } catch { return NextResponse.json({ error: 'Text policy unavailable' }, { status: 503 }) }

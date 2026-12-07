@@ -387,6 +387,12 @@ MM 成功提交订阅后统一发送 Quotation，替代旧附服务条款的品�
 
 ## 3.12 Publishing and Content Service
 
+### Content Dashboard creative-library metrics
+
+`POST /api/internal/creative-library-metrics` accepts the Content service token and a JSON body with `startAt` (inclusive UTC ISO), `endAt` (exclusive UTC ISO), and `brandIds` (authorized brand IDs, or `null` for an unscoped administrator). The response contains `likes`, `dislikes`, `replications`, `imports`, `brands`, `sources`, and `favorites`. Usage brand and original counts are distinct across replication and import events. An empty brand list returns zero counts. Audit events use their operation timestamps, and favorites count records created in the range that remain saved.
+
+Run the endpoint regression with `node --import tsx scripts/test-creative-library-metrics.mts`.
+
 职责：社媒发布、排期、帖子列表、PostFast/Google 直连路径。
 
 接口：
