@@ -117,7 +117,6 @@ async function startMockPostFast() {
     }
 
     if (method === 'POST' && url === '/social-media/connect-link') {
-      assert.deepEqual(body, { label: 'AMC Store' })
       return json(res, 201, {
         connectUrl: 'https://app.postfa.st/connect?token=fresh-test-token',
       })
@@ -411,6 +410,39 @@ async function main() {
     const connectLink = await postfast.postfastGenerateConnectLink(API_KEY, { label: 'AMC Store' })
     assert.equal(connectLink.success, true)
     assert.equal(connectLink.connectUrl, 'https://app.postfa.st/connect?token=fresh-test-token')
+    assert.deepEqual(seen.at(-1)?.body, { label: 'AMC Store' })
+
+    const { createPostFastConnectReturn, verifyPostFastConnectReturn } = await import('../src/lib/postfastConnectState.ts')
+    process.env.JWT_SECRET = 'postfast-integration-test-secret'
+    process.env.MM_PUBLIC_URL = 'https://mm.test'
+    for (const platform of ['INSTAGRAM', 'TIKTOK'] as const) {
+      const start = await createPostFastConnectReturn('merchant', 'brand', platform, API_KEY)
+      const redirect = new URL(start.redirectUrl)
+      assert.equal(redirect.origin + redirect.pathname, 'https://mm.test/dashboard')
+      assert.equal(redirect.searchParams.get('sub'), 'brand_story')
+      assert.equal(redirect.searchParams.get('brandId'), 'brand')
+      const state = redirect.searchParams.get('postfastState')!
+      assert(await verifyPostFastConnectReturn(state, 'merchant', 'brand', platform, start.externalId, API_KEY))
+      assert.equal(await verifyPostFastConnectReturn(state, 'other-user', 'brand', platform, start.externalId, API_KEY), false)
+      assert.equal(await verifyPostFastConnectReturn(state, 'merchant', 'other-brand', platform, start.externalId, API_KEY), false)
+      assert.equal(await verifyPostFastConnectReturn(state, 'merchant', 'brand', 'FACEBOOK', start.externalId, API_KEY), false)
+      assert.equal(await verifyPostFastConnectReturn(state, 'merchant', 'brand', platform, 'other-return', API_KEY), false)
+      assert.equal(await verifyPostFastConnectReturn(state, 'merchant', 'brand', platform, start.externalId, 'rotated-key'), false)
+      const options = { ...start, platforms: [platform] as [typeof platform], skipConnectPage: true as const, expiryDays: 1 }
+      const direct = await postfast.postfastGenerateConnectLink(API_KEY, options)
+      assert.equal(direct.connectUrl, connectLink.connectUrl)
+      assert.deepEqual(seen.at(-1)?.body, options)
+    }
+
+    const { syncConfirmedPostFastAccount } = await import('../src/lib/socialAccountBinding.ts')
+    const instagramAccount = accounts.accounts.find(account => account.id === 'pf_acc_instagram')!
+    const otherAccounts = db.state().accounts.filter((account: any) => account.id !== 'local-instagram')
+    await assert.rejects(syncConfirmedPostFastAccount('brand', 'rotated-key', instagramAccount), { code: 'POSTFAST_WORKSPACE_CHANGED' })
+    const first = await syncConfirmedPostFastAccount('brand', API_KEY, instagramAccount)
+    const repeated = await syncConfirmedPostFastAccount('brand', API_KEY, instagramAccount)
+    assert.equal(first.id, 'local-instagram')
+    assert.equal(repeated.id, first.id)
+    assert.deepEqual(db.state().accounts.filter((account: any) => account.id !== first.id), otherAccounts)
 
     const uploadSlots = await postfast.postfastGetSignedUploadUrls(API_KEY, [
       { filename: 'reel.mp4', mimeType: 'video/mp4', sizeBytes: 10 },

@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import { channelAccountWhere, isPurePlaceholder, reconcilePlaceholderAccounts } from './socialAccountPlaceholder.ts'
 import { lockAccountBinding, lockBrandSync } from './socialAccountLocks.ts'
 export { lockAccountBinding, lockBrandSync } from './socialAccountLocks.ts'
@@ -38,6 +39,46 @@ export async function withBoundAccount<T>(accountId: string, work: (account: any
   }, { timeout: 60_000, maxWait: 5_000 })
 }
 
+function postFastAccountData(remote: PostFastAccount) {
+  return {
+    postfastAccountId: remote.id,
+    platformId: accountPlatform(remote.platformId),
+    handle: remote.handle,
+    displayName: remote.displayName ?? remote.handle,
+    followerCount: remote.followerCount ?? null,
+    followerDelta: remote.followerDelta ?? 0,
+    ratingScore: remote.ratingScore ?? null,
+    snapshotAt: new Date(),
+    connectionStatus: remote.connectionStatus,
+    disabledReason: remote.disabledReason ?? null,
+    inboxCapable: remote.inboxCapable,
+    followerCountUpdatedAt: remote.followerCountUpdatedAt ? new Date(remote.followerCountUpdatedAt) : null,
+  }
+}
+
+/** Reconcile only the account verified on return from PostFast. */
+export async function syncConfirmedPostFastAccount(brandId: string, apiKey: string, remote: PostFastAccount) {
+  if (!remote.id || !remote.platformId || !remote.handle || remote.handle === 'unconfigured') {
+    throw new SocialAccountBindingError('PostFast returned an incomplete account identity.')
+  }
+  const data = postFastAccountData(remote)
+  return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    await lockBrandSync(tx, brandId)
+    const brand = await tx.brand.findFirst({ where: { id: brandId, postfastApiKey: apiKey }, select: { id: true } })
+    if (!brand) throw new SocialAccountBindingError('PostFast workspace changed. Start a new connection.', 409, 'POSTFAST_WORKSPACE_CHANGED')
+
+    const locals = await tx.socialAccount.findMany({ where: { brandId } })
+    const local = localForProvider(locals, remote)
+    if (local?.unboundAt) throw new SocialAccountBindingError('Restore this account in brand settings first.', 409, 'ACCOUNT_UNBOUND')
+    if (local) await lockAccountBinding(tx, local.id)
+    const profileUrl = remote.profileUrl?.trim() || (local && sameLegacyAccount(local, remote) ? local.profileUrl : null)
+    const select = { id: true, handle: true }
+    return local
+      ? tx.socialAccount.update({ where: { id: local.id, unboundAt: null }, data: { ...data, profileUrl }, select })
+      : tx.socialAccount.create({ data: { ...data, profileUrl, brandId, autoPilot: false }, select })
+  })
+}
+
 /** All PostFast snapshot writers share identity matching and preserve tombstones. */
 export async function syncSocialAccountBindings(brandId: string, remotes: PostFastAccount[]) {
   const result = await prisma.$transaction(async (tx: any) => {
@@ -50,19 +91,8 @@ export async function syncSocialAccountBindings(brandId: string, remotes: PostFa
       seen.add(remote.id)
       const local = localForProvider(locals, remote)
       const data = {
-        postfastAccountId: remote.id,
-        platformId: accountPlatform(remote.platformId),
-        handle: remote.handle,
-        displayName: remote.displayName ?? remote.handle,
+        ...postFastAccountData(remote),
         profileUrl: remote.profileUrl?.trim() || (local && sameLegacyAccount(local, remote) ? local.profileUrl ?? null : null),
-        followerCount: remote.followerCount ?? null,
-        followerDelta: remote.followerDelta ?? 0,
-        ratingScore: remote.ratingScore ?? null,
-        snapshotAt: new Date(),
-        connectionStatus: remote.connectionStatus,
-        disabledReason: remote.disabledReason ?? null,
-        inboxCapable: remote.inboxCapable,
-        followerCountUpdatedAt: remote.followerCountUpdatedAt ? new Date(remote.followerCountUpdatedAt) : null,
       }
       if (local) {
         await lockAccountBinding(tx, local.id)

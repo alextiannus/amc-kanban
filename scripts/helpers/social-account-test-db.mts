@@ -48,6 +48,7 @@ export function bindingTestDb() {
       },
       brand: {
         findMany: async ({ where }: any) => read().brands.filter((b: any) => matches(b, where)),
+        findFirst: async ({ where }: any) => read().brands.find((b: any) => matches(b, where)) ?? null,
         findUnique: async ({ where, select }: any) => { const b = read().brands.find((b: any) => matches(b, where)); return b && select?.accounts ? { ...b, accounts: read().accounts.filter((a: any) => a.brandId === b.id && !a.unboundAt).sort((a: any, b: any) => a.id.localeCompare(b.id)) } : b },
       },
       googleBrandImport: {

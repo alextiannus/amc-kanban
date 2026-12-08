@@ -413,6 +413,8 @@ With `feedback: "like" | "dislike"` and a 1-based `page`, the same endpoint retu
 说明：
 
 - `POST /api/integrations/postfast` 的 `generate_connect_link` 动作在 PostFast 成功返回链接后，必须同时更新当前品牌的 `postfastConnectLink` 与 `postfastConnectLinkUpdatedAt`；失败时保留旧链接。品牌集成配置面板提供“生成链接/重新生成”按钮并立即显示新链接。
+- `POST /api/brands/:id/postfast-connect` requires a human session and brand write permission (`brand.update`). For `{action: 'start', platform: 'INSTAGRAM' | 'TIKTOK'}`, returns `{connectUrl}` for the configured MM HTTPS dashboard. The link is scoped to the selected platform and uses `skipConnectPage`.
+- The PostFast return includes `status`, `platform`, `accountId` and `externalId` plus the original `postfastState`. MM calls the same API with `{action: 'confirm', state, externalId, platform, accountId}` after a successful return. Kanban verifies the signed state, verifies the connected PostFast account in the brand workspace, and returns `{account: {id, handle}}`. `SYNC_PENDING` or `SYNC_FAILED` can retry confirmation. The attempt expires within one day. The stored general-purpose link and provider credentials are reused independently of single-platform links.
 - PostFast 当前没有本地封装的 scheduled post update；更新排期采用 delete + recreate。
 - 发布服务应保持 transport/integration/fallback 角色，不承载 Dify 工作流编排。
 

@@ -511,6 +511,10 @@ export async function postfastGetTikTokSounds(apiKey: string, accountId: string,
 export async function postfastGenerateConnectLink(apiKey: string, options?: {
   label?: string
   redirectUrl?: string
+  platforms?: ['INSTAGRAM' | 'TIKTOK']
+  skipConnectPage?: true
+  externalId?: string
+  expiryDays?: number
 }): Promise<{ success: boolean; connectUrl?: string; error?: string }> {
   const r = await pfFetch(apiKey, '/social-media/connect-link', {
     method: 'POST',

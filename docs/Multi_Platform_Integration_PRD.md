@@ -54,6 +54,7 @@ Admin offers a separate “解绑并回池” action for assigned keys. It clear
 ### 3.3 Instagram, TikTok & Xiaohongshu (RED)
 *   **Account Authorization**:
     *   *Implementation*: When a brand has a PostFast API key, `BrandSettingsPanel` displays the stored workspace Connect Link and allows the operator to generate or regenerate it. AMC calls the brand-scoped PostFast integration route, persists the returned link and refresh timestamp only after provider success, and keeps the previous link unchanged on failure.
+    *   MM offers Instagram and TikTok single-platform authorization through the existing brand workspace. PostFast returns the merchant to MM. The server verifies the account against the workspace and updates the corresponding brand account. Other platforms and shared links use the workspace Connect Link.
 *   **Content Publishing**:
     *   *Implementation*: Unified under **PostFast**. The Agent calls `postfastPublish` with a specific account ID (`accountId`) and target platform. Captions, hashtags, and media storage keys (uploaded via PostFast's pre-signed URLs) are compiled and sent to PostFast.
     *   *Post identity contract*: A successful `POST /social-posts` response is `{ postIds: string[] }`. AMC persists `postIds[0]` as `ContentDraft.platformPostId`; a success response without an ID is treated as an integration failure.
