@@ -324,6 +324,12 @@ export async function assembleRemoteVideo(input: {
   return callRemoteVideoJson('/v1/video/assemble', input, input)
 }
 
+export async function requestRemoteTrialEdit(action:'state'|'queue',input: {
+  actorId:string;brandId:string;scopeId:string;eligible:boolean;requestKey?:string;clips?:unknown
+}) {
+  return callRemoteVideoJson(`/v1/internal/trial-video-edits/${action}`,input,input,action==='state'?'content.video-making.read':'content.video-making.generate')
+}
+
 export async function generateRemoteTts(input: {
   text: string
   voiceId?: string
@@ -348,6 +354,7 @@ async function callRemoteVideoJson(
   path: string,
   body: unknown,
   actor: { actorId?: string; actorType?: string; actorRole?: string },
+  permission='content.video-making.generate',
 ): Promise<any> {
   const isLocal = process.env.NODE_ENV !== 'production'
     || process.env.APP_BASE_URL?.includes('localhost')
@@ -360,13 +367,14 @@ async function callRemoteVideoJson(
   headers['x-amc-text-binding'] = signBinding(await boundPolicy())
   if (token) headers.authorization = `Bearer ${token}`
   if (actor.actorId) headers['x-amc-actor-id'] = actor.actorId
-  if (actor.actorId) headers['x-amc-access-identity'] = await actorIdentity(actor.actorId, 'content.video-making.generate', (body as {brandId?:string})?.brandId)
+  if (actor.actorId) headers['x-amc-access-identity'] = await actorIdentity(actor.actorId, permission, (body as {brandId?:string})?.brandId)
   if (actor.actorType) headers['x-amc-actor-type'] = actor.actorType
   if (actor.actorRole) headers['x-amc-actor-role'] = actor.actorRole
   const response = await fetch(`${baseUrl}${path}`, {
     method: 'POST', headers, body: JSON.stringify(body), cache: 'no-store', signal: AbortSignal.timeout(120000),
   })
   const data = await response.json().catch(() => null)
+  if (!response.ok&&path.startsWith('/v1/internal/trial-video-edits/')) throw Object.assign(new Error('Trial video request failed'), {status:response.status,code:response.status===409?'trial_edit_unavailable':response.status===404?'trial_disabled':'trial_video_unavailable'})
   if (!response.ok) throw new Error(data?.error || `AMC content video request failed with ${response.status}`)
   return data
 }

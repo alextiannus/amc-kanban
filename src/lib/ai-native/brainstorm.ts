@@ -89,7 +89,7 @@ export async function listBrainstorm(userId:string,brandId:string,db:any=prisma,
  const started=performance.now()
  const {canDecide,canSearchLibrary,canViewOriginalLink}=await authorizeBrainstorm(userId,brandId,false,db)
  const authorizedAt=performance.now()
- const browseMode=filters&&catalogCapable?await creativeBrowseMode(db,brandId):'unknown'
+ const browseMode=filters&&catalogCapable?await creativeBrowseMode(db,brandId,filters.scope==='all'?'all':filters.scope==='recommended'?'recommended':'default'):'unknown'
  const catalog=browseMode==='catalog'
  const [saved,{entries,disliked,selected},pool,facts,manual]=await Promise.all([feed(db,brandId,true),browserState(db,brandId,true),poolSources(db,brandId,true),separateKeywords?Promise.resolve(null):db.brand.findUnique({where:{id:brandId},select:{id:true,name:true,description:true,industry:true,knowledge:{select:{menuItems:true,brandClaim:true}}}}),brainstormBrowseContext(brandId)?.manualLibrary===false?Promise.resolve([]):importedSources(db,brandId)])
  const sources=(saved?.output?.sources||[]).filter(eligibleBrainstormSource).filter((s:any)=>relevantDefaultBrainstormSource(s,saved?.input?.matchKeywords||'')),choices=await decisions(db,brandId,[...sources.map((s:any)=>s.inspirationCreativeId),...pool.map((p:any)=>p.source_id),...manual.map((s:any)=>s.inspirationCreativeId)])

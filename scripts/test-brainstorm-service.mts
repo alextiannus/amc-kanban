@@ -50,6 +50,7 @@ let browseCalls=0
 const clients=deps['../promotion-strategy/clients']
 clients.fetchBrandKeywords=async()=>({revision:1,tags:[]})
 clients.fetchBrainstormBrowse=async(ids:string[],context:any)=>{browseCalls++;return {brandTags:context?await clients.fetchBrandMatchingTags(context):null,items:await Promise.all(ids.map(async creativeId=>({creativeId,source:await clients.fetchCreativeSourceEvidence(creativeId)})))}}
+deps['../growthDataCenter']={readTrialPlaceCategory:async()=> 'bakery'}
 const discoveryModule={exports:{} as any}
 new Function('require','module','exports',ts.transpileModule(readFileSync('src/lib/ai-native/browse-discovery.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)((key:string)=>deps[key],discoveryModule,discoveryModule.exports)
 deps['./browse-discovery']=discoveryModule.exports
@@ -532,3 +533,18 @@ for(const [state,mode] of [['saved','personalized'],['unknown','unknown'],['inde
  assert.equal(discoveryRequests.at(-1).browseMode,undefined)
 }
 console.log('PASS empty interview catalog with canonical absence only; authorized read and existing write/library grants; unknown, saved and legacy keep personalized; stable category cursor')
+
+interview='saved'
+let paid=false
+db.brandSubscription={findFirst:async()=>paid?{id:'paid',paidAt:new Date()}:null}
+assert.equal((await catalogPage()).browseMode,'catalog','trial with an existing interview can browse all')
+paid=true
+assert.equal((await catalogPage()).browseMode,'personalized','subscribed defaults to brand suggestions')
+const full=await browse(null,()=>api.listBrainstorm('user','brand',db,true,undefined,true,{...scopedFilters,scope:'all'},true))
+assert.equal(full.browseMode,'catalog','subscribed may choose the full approved catalog')
+assert.equal(full.items[0].sourceId,catalogId)
+const rank=await browse(null,()=>api.listBrainstorm('user','brand',db,true,undefined,true,{...filters,scope:'recommended',sort:'recommended'},true))
+assert.equal(rank.browseMode,'personalized')
+assert.equal(discoveryRequests.at(-1).brandTagContext.industry,'bakery','Google Maps category is temporary matching context')
+assert.deepEqual(discoveryModule.exports.browseFilters(new URLSearchParams('scope=all&sort=created_desc')).scope,'all')
+console.log('PASS trial defaults to all; subscribed defaults to matched with all accessible; place category used only when primary category unavailable')

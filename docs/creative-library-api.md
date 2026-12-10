@@ -12,7 +12,7 @@ MM 主入口读取 `GET /api/brands/:id/ai/brainstorm?library=1&view=first&sort=
 
 Kanban 从已授权品牌读取关键词、手动来源、推荐顺序、排除记录及复刻状态，调用 Content 服务接口 `POST /v1/content-library/browse-discovery`。Content 合并当前品牌匹配与已知候选，按原素材时间和创意 ID 稳定排序，每次返回最多 8 条，再批量读取当页来源证据。下一页沿用原条件及 `nextCursor`。省略所有筛选参数的旧客户端沿用原列表。发布顺序为 Content、Kanban、MM。
 
-新客户端可添加 `catalog=1` 声明支持全品类结果；不是客户端权限参数。后端在品牌授权后检查当前品牌是否保存过访谈，明确无记录才返回 `browseMode:"catalog"` 和 `catalogCategories:[{id,labelZh,labelEn,tags:[{id,label}]}]`。未知、失败或已完成访谈保持当前品牌匹配。全品类读取支持 `categoryId` 和现有筛选，原作沿用授权与固定版本；无匹配分、无匹配写入。不影响旧客户端或独立公共库角色规则。
+新客户端可添加 `catalog=1` 声明支持全品类结果；不是客户端权限参数。后端先验证品牌访问；试用默认全品类，已订阅默认品牌匹配。已有品牌访问的用户可显式传 scope=all 切到全品类（或 scope=recommended 回品牌推荐）；全品类返回 `browseMode:"catalog"` 和 `catalogCategories:[{id,labelZh,labelEn,tags:[{id,label}]}]`。状态未核实不改变默认；显式全品类仍只返回获准公开发现的来源。全品类读取支持 `categoryId` 和现有筛选，原作沿用授权与固定版本；无匹配分、无匹配写入。不影响旧客户端或独立公共库角色规则。
 
 状态：2026-11-11 本地实现及针对性回归通过；提交和推送以 Git 回执为准，部署及生产尚未验收。
 

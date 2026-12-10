@@ -46,6 +46,23 @@ async function growthRequest(path: string, init: RequestInit) {
   }
 }
 
+// Merchant-triggered discovery only. Return a category as a temporary browse hint, not brand truth.
+export async function readTrialPlaceCategory(brand:{name:string;address?:string|null;googleBusinessUrl?:string|null;googlePlaceId?:string|null}) {
+  const addressIsLink=/^https:\/\//i.test(brand.address?.trim()||'')
+  const address=addressIsLink?null:brand.address
+  const mapsUrl=brand.googleBusinessUrl||(addressIsLink?brand.address:null)||
+   (brand.googlePlaceId?`https://www.google.com/maps/search/?api=1&query_place_id=${encodeURIComponent(brand.googlePlaceId)}`:null)
+  if(!brand.name||!address&&!mapsUrl)return null
+  try {
+    const response=await growthRequest('/v1/internal/merchant-trial-place',{method:'POST',body:JSON.stringify({
+      name:brand.name,address,mapsUrl
+    })})
+    if(!response.ok)return null
+    const value=await response.json()
+    return value.status==='matched'&&typeof value.category==='string'&&/^[A-Za-z -]{2,60}$/.test(value.category)?value.category:null
+  }catch{return null}
+}
+
 export async function readGrowthReportArtifact(pathValue: string) {
   const path = pathValue.startsWith('/') ? pathValue : `/${pathValue}`
   const allowed = /^\/v1\/admin\/report-versions\/\d+\/(download|download-json)$/.test(path)
