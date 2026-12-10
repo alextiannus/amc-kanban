@@ -46,7 +46,7 @@ export async function discoverForBrand(db:any,brandId:string,keywords:string,kno
  if(mode==='catalog')return fetchBrowseDiscovery({brandTagContext:{brandId},knownIds:[],filters,onlyId,...page,browseMode:'catalog'})
  const facts=await db.brand.findUnique({where:{id:brandId},select:{id:true,name:true,description:true,industry:true,address:true,googleBusinessUrl:true,googlePlaceId:true,knowledge:{select:{menuItems:true}}}})
  if(!facts)throw nativeError('brainstorm_access_denied',404)
- const category=(filters?.scope==='recommended'||filters?.sort==='recommended')&&!facts.industry?(await readTrialPlaceCategory(facts)):null
+ const category=filters&&mode==='personalized'&&!facts.industry?(await readTrialPlaceCategory(facts)):null
  const brandTagContext=brainstormTagContext({...facts,industry:facts.industry||category,productCatalog:skuFacts(facts.knowledge?.menuItems)},keywords)
  return fetchBrowseDiscovery({brandTagContext,knownIds,filters,onlyId,...page})
 }

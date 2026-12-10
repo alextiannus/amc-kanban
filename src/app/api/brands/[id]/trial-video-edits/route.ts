@@ -37,11 +37,12 @@ async function handle(request:Request,context:Context,write:boolean){
   return {...state,canSubmit:await canUserAccessBrand(brandId,userId,'WRITE',prisma),assets:assets.map(a=>({id:a.id,name:a.filename||a.id}))}
  },8192)
 }
-async function findAssets(brandId:string,ids?:string[]){
+type TrialMedia={id:string;url:string;filename:string|null}
+async function findAssets(brandId:string,ids?:string[]):Promise<TrialMedia[]>{
  const storage=getHuaweiObsConfig()
  if(!storage)return []
  const host=`${storage.bucket}.${storage.endpoint}`.toLowerCase()
- const rows=await prisma.mediaAsset.findMany({where:{brandId,...(ids?{id:{in:ids}}:{}),mimeType:{in:['video/mp4','video/quicktime','video/webm']},
+ const rows:TrialMedia[]=await prisma.mediaAsset.findMany({where:{brandId,...(ids?{id:{in:ids}}:{}),mimeType:{in:['video/mp4','video/quicktime','video/webm']},
   sizeBytes:{gt:0,lte:50_000_000},OR:[{rightsStatus:{in:['owned','licensed','OWNED','LICENSED']}},{sourceType:'upload',uploadedBy:{not:null},rightsStatus:null}]},
   select:{id:true,url:true,filename:true},orderBy:{createdAt:'desc'},take:50})
  return rows.filter(a=>{try{const u=new URL(a.url);return u.protocol==='https:'&&u.hostname===host&&!u.port&&!u.search&&!u.hash&&

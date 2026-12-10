@@ -31,9 +31,9 @@ function growthHeaders() {
   }
 }
 
-async function growthRequest(path: string, init: RequestInit) {
+async function growthRequest(path: string, init: RequestInit, timeoutMs=15000) {
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), 15000)
+  const timeout = setTimeout(() => controller.abort(), timeoutMs)
   try {
     return await fetch(`${growthBaseUrl()}${path}`, {
       ...init,
@@ -56,7 +56,7 @@ export async function readTrialPlaceCategory(brand:{name:string;address?:string|
   try {
     const response=await growthRequest('/v1/internal/merchant-trial-place',{method:'POST',body:JSON.stringify({
       name:brand.name,address,mapsUrl
-    })})
+    })},6500)
     if(!response.ok)return null
     const value=await response.json()
     return value.status==='matched'&&typeof value.category==='string'&&/^[A-Za-z -]{2,60}$/.test(value.category)?value.category:null
