@@ -5,18 +5,31 @@ import {skuFacts} from './facts'
 import {readDislikedCreativeSources} from '../brand-plan/creativeVisibility'
 import {brainstormBrowseContext} from './brainstorm-context'
 
+export const CATALOG_BROWSE_POLICY='catalog-browse-v1'
+export type CreativeBrowseMode='catalog'|'personalized'|'unknown'
+export async function creativeBrowseMode(db:any,brandId:string):Promise<CreativeBrowseMode>{
+ // Only the canonical saved interview receipt proves absence. A missing adapter,
+ // transient failure or profile state by itself must never enable global browse.
+ try {
+  if(!db.brandPlanInterview?.findFirst)return 'unknown'
+  const received=await db.brandPlanInterview.findFirst({where:{brandId},select:{id:true}})
+  return received===null?'catalog':typeof received?.id==='string'&&received.id?'personalized':'unknown'
+ }catch{return 'unknown'}
+}
+
 export function browseFilters(q:URLSearchParams){
- if(!['platform','sort','usage','curation','tagIds','scriptTypeIds'].some(key=>q.has(key)))return
+ if(!['platform','sort','usage','curation','tagIds','scriptTypeIds','categoryId'].some(key=>q.has(key)))return
  const sort=q.get('sort')||'created_desc', usage=q.get('usage')||'unreplicated', platform=q.get('platform')||''
  const list=(key:string)=>[...new Set((q.get(key)||'').split(',').filter(Boolean))].sort()
- const curation=list('curation'),tagIds=list('tagIds'),scriptTypeIds=list('scriptTypeIds')
+ const curation=list('curation'),tagIds=list('tagIds'),scriptTypeIds=list('scriptTypeIds'),categoryId=q.get('categoryId')||''
  if(!['created_desc','updated_desc','published_desc','published_asc','recommended'].includes(sort)||!['all','replicated','unreplicated'].includes(usage)
-   ||platform.length>80||curation.some(v=>!['new','hot','potential'].includes(v))||[tagIds,scriptTypeIds].some(ids=>ids.length>20||ids.some(id=>!/^tag_[\w-]+$/.test(id))))throw nativeError('invalid_browse_filters',400)
- return {sort,usage,platform,curation,tagIds,scriptTypeIds}
+   ||platform.length>80||categoryId&&categoryId!=='uncategorized'&&!/^tax_[\w-]{1,120}$/.test(categoryId)||curation.some(v=>!['new','hot','potential'].includes(v))||[tagIds,scriptTypeIds].some(ids=>ids.length>20||ids.some(id=>!/^tag_[\w-]+$/.test(id))))throw nativeError('invalid_browse_filters',400)
+ return {sort,usage,platform,curation,tagIds,scriptTypeIds,...(categoryId?{categoryId}:{})}
 }
 export type BrowseFilters=NonNullable<ReturnType<typeof browseFilters>>
 
-export async function discoverForBrand(db:any,brandId:string,keywords:string,knownIds:string[],filters?:BrowseFilters,onlyId?:string,page?:{after?:string;afterTime?:number;excludedIds:string[];replicatedIds:string[]}){
+export async function discoverForBrand(db:any,brandId:string,keywords:string,knownIds:string[],filters?:BrowseFilters,onlyId?:string,page?:{after?:string;afterTime?:number;excludedIds:string[];replicatedIds:string[]},mode:CreativeBrowseMode='unknown'){
+ if(mode==='catalog')return fetchBrowseDiscovery({brandTagContext:{brandId},knownIds:[],filters,onlyId,...page,browseMode:'catalog'})
  const facts=await db.brand.findUnique({where:{id:brandId},select:{id:true,name:true,description:true,industry:true,knowledge:{select:{menuItems:true}}}})
  if(!facts)throw nativeError('brainstorm_access_denied',404)
  const brandTagContext=brainstormTagContext({...facts,productCatalog:skuFacts(facts.knowledge?.menuItems)},keywords)
@@ -24,7 +37,9 @@ export async function discoverForBrand(db:any,brandId:string,keywords:string,kno
 }
 
 export function discoverySource(row:any,raw:any){
- if(!row?.matchScore||raw?.creativeId!==row.id||!raw.originalVideoUrl)return null
+ const isCatalog=row?.matchingPolicy===CATALOG_BROWSE_POLICY&&row.matchScore===null
+ if((!row?.matchScore&&!isCatalog)||raw?.creativeId!==row.id||!raw.originalVideoUrl)return null
+ if(isCatalog&&(typeof raw.sourceRevision!=='string'||!raw.sourceRevision||!/^[a-f0-9]{64}$/.test(raw.sourceDigest||'')))return null
  return {inspirationCreativeId:row.id,sourceRevision:raw.sourceRevision,sourceDigest:raw.sourceDigest,
   matchScore:row.matchScore,matchingPolicy:row.matchingPolicy,keywordTagIds:row.keywordTagIds,
   recommendationReason:row.reason,sourceVideo:{title:raw.title,platform:raw.platform,videoUrl:raw.originalVideoUrl,sourceUrl:raw.originalPostUrl},
@@ -35,7 +50,8 @@ export function discoverySource(row:any,raw:any){
 export async function liveDiscoverySource(db:any,brandId:string,saved:any,sourceId:string){
  if(!brainstormBrowseContext(brandId)||!/^cre_[\w-]+$/.test(sourceId))return null
  if((await readDislikedCreativeSources(db,brandId,{})).has(sourceId))return null
- const result=await discoverForBrand(db,brandId,saved?.input?.matchKeywords||'',[],undefined,sourceId)
+ const mode=await creativeBrowseMode(db,brandId)
+ const result=await discoverForBrand(db,brandId,saved?.input?.matchKeywords||'',[],undefined,sourceId,undefined,mode)
  const row=result.items.find((item:any)=>item.id===sourceId)
  if(!row)return null
  const evidence=await fetchBrainstormBrowse([sourceId],undefined)

@@ -132,6 +132,10 @@ export async function fetchBrowseDiscovery(input:unknown){
  if(!response.ok){await response.body?.cancel();if(response.status===409)throw Object.assign(new Error('brainstorm_cursor_changed'),{code:'brainstorm_cursor_changed',statusCode:409});throw new Error('creative_discovery_unavailable')}
  const data=await response.json()
  if(!Array.isArray(data.items)||data.items.length>8||typeof data.hasMore!=='boolean'||data.hasMore&&!data.items.length||!Array.isArray(data.platforms)||!Array.isArray(data.scriptTypes))throw new Error('invalid_creative_discovery')
+ if((input as {browseMode?:string})?.browseMode==='catalog'&&(!Array.isArray(data.catalogCategories)||
+  data.catalogCategories.some((c:any)=>typeof c?.id!=='string'||c.id!=='uncategorized'&&!/^tax_[\w-]{1,120}$/.test(c.id)||typeof c.labelZh!=='string'||typeof c.labelEn!=='string'||!Array.isArray(c.tags)||
+    c.tags.some((t:any)=>typeof t?.id!=='string'||!/^tag_[\w-]+$/.test(t.id)||typeof t.label!=='string'))||
+  data.items.some((row:any)=>row?.matchingPolicy!=='catalog-browse-v1'||row.matchScore!==null||!Number.isSafeInteger(row.time))))throw new Error('invalid_creative_discovery')
  return data
 }
 

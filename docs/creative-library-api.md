@@ -12,6 +12,8 @@ MM 主入口读取 `GET /api/brands/:id/ai/brainstorm?library=1&view=first&sort=
 
 Kanban 从已授权品牌读取关键词、手动来源、推荐顺序、排除记录及复刻状态，调用 Content 服务接口 `POST /v1/content-library/browse-discovery`。Content 合并当前品牌匹配与已知候选，按原素材时间和创意 ID 稳定排序，每次返回最多 8 条，再批量读取当页来源证据。下一页沿用原条件及 `nextCursor`。省略所有筛选参数的旧客户端沿用原列表。发布顺序为 Content、Kanban、MM。
 
+新客户端可添加 `catalog=1` 声明支持全品类结果；不是客户端权限参数。后端在品牌授权后检查当前品牌是否保存过访谈，明确无记录才返回 `browseMode:"catalog"` 和 `catalogCategories:[{id,labelZh,labelEn,tags:[{id,label}]}]`。未知、失败或已完成访谈保持当前品牌匹配。全品类读取支持 `categoryId` 和现有筛选，原作沿用授权与固定版本；无匹配分、无匹配写入。不影响旧客户端或独立公共库角色规则。
+
 状态：2026-11-11 本地实现及针对性回归通过；提交和推送以 Git 回执为准，部署及生产尚未验收。
 
 - 既有 `GET/POST /api/brands/:id/ai/brainstorm` 新客户端附带 `library=1`，才在列表合并手动来源；未声明的旧客户端保留原推荐类型，避免 null 分数破坏旧版校验。返回可选 canSearchLibrary；手动项 sourceType=manual-library、matchingPolicy=manual-library-v1、matchScore=null，无视频时 videoStatus=not_provided。能力标记不替代权限校验。

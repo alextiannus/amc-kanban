@@ -1,4 +1,4 @@
-import {discoverForBrand,discoverySource,discoveryCursor,liveDiscoverySource,type BrowseFilters} from './browse-discovery'
+import {discoverForBrand,discoverySource,discoveryCursor,liveDiscoverySource,creativeBrowseMode,type BrowseFilters} from './browse-discovery'
 import {importedSources,importedSource} from './library-imports'
 import {queryCalendarRead} from '../brand-plan/calendarProjection'
 import {storeBrainstormSources,storedBrainstormSource} from './brainstorm-storage'
@@ -85,10 +85,12 @@ async function browserState(db:any,brandId:string,compact=false){
  const selected=new Set(entries.filter(({item})=>creativeIsSelected(item)).map(({item})=>creativeSourceId(item)).filter(Boolean))
  return {workspace,entries,disliked,selected}
 }
-export async function listBrainstorm(userId:string,brandId:string,db:any=prisma,firstScreen=false,after?:string,separateKeywords=false,filters?:BrowseFilters){
+export async function listBrainstorm(userId:string,brandId:string,db:any=prisma,firstScreen=false,after?:string,separateKeywords=false,filters?:BrowseFilters,catalogCapable=false){
  const started=performance.now()
  const {canDecide,canSearchLibrary,canViewOriginalLink}=await authorizeBrainstorm(userId,brandId,false,db)
  const authorizedAt=performance.now()
+ const browseMode=filters&&catalogCapable?await creativeBrowseMode(db,brandId):'unknown'
+ const catalog=browseMode==='catalog'
  const [saved,{entries,disliked,selected},pool,facts,manual]=await Promise.all([feed(db,brandId,true),browserState(db,brandId,true),poolSources(db,brandId,true),separateKeywords?Promise.resolve(null):db.brand.findUnique({where:{id:brandId},select:{id:true,name:true,description:true,industry:true,knowledge:{select:{menuItems:true,brandClaim:true}}}}),brainstormBrowseContext(brandId)?.manualLibrary===false?Promise.resolve([]):importedSources(db,brandId)])
  const sources=(saved?.output?.sources||[]).filter(eligibleBrainstormSource).filter((s:any)=>relevantDefaultBrainstormSource(s,saved?.input?.matchKeywords||'')),choices=await decisions(db,brandId,[...sources.map((s:any)=>s.inspirationCreativeId),...pool.map((p:any)=>p.source_id),...manual.map((s:any)=>s.inspirationCreativeId)])
  const byId=new Map(choices.map((d:any)=>[d.period,d])),seen=new Set<string>()
@@ -121,18 +123,18 @@ export async function listBrainstorm(userId:string,brandId:string,db:any=prisma,
  if(filters){
   const known=new Map(candidates.map(c=>[c.idea.sourceId,c]))
   const keywords=saved?.input?.matchKeywords||''
-  const cursor=discoveryCursor(after,[brandId,userId,brainstormFeedPeriod(brandId),keywords,filters])
+  const cursor=discoveryCursor(after,[brandId,userId,brainstormFeedPeriod(brandId),catalog?'catalog':keywords,filters])
   const replicatedIds=entries.filter(({item})=>activeBrowseCreative(item)&&item.replicationCopy).map(({item})=>creativeSourceId(item)).filter(Boolean)
-  discovery=await discoverForBrand(db,brandId,keywords,[...known.keys()],filters,undefined,{after:cursor.after,afterTime:cursor.afterTime,excludedIds:[...disliked],replicatedIds})
+  discovery=await discoverForBrand(db,brandId,keywords,[...known.keys()],filters,undefined,{after:cursor.after,afterTime:cursor.afterTime,excludedIds:[...disliked],replicatedIds},browseMode)
   const newIds=discovery.items.map((r:any)=>r.id).filter((id:string)=>!known.has(id))
   for(const choice of await decisions(db,brandId,newIds)){byId.set(choice.period,choice);choices.push(choice)}
   hasMore=discovery.hasMore
   if(hasMore){
    const last=discovery.items.at(-1)
-   nextCursor=cursor.prefix+(filters.sort==='recommended'?'':last.time+':')+last.id
+   nextCursor=cursor.prefix+(!catalog&&filters.sort==='recommended'?'':last.time+':')+last.id
   }
   requested=discovery.items.filter((row:any)=>(byId.get(row.id) as any)?.input?.decision!=='dislike').map((row:any)=>{
-   const candidate=known.get(row.id)
+   const candidate=catalog?undefined:known.get(row.id)
    return {current:candidate?.current,idea:{...candidate?.idea,sourceId:row.id,curationLabels:row.labels},discoveryRow:row}
   })
  }else{
@@ -159,7 +161,7 @@ export async function listBrainstorm(userId:string,brandId:string,db:any=prisma,
  const matchingRulesChanged=!!saved&&saved.input?.keywordPolicy!==BRAINSTORM_KEYWORD_POLICY
  const bootstrap=(facts?.knowledge?.brandClaim as any)?.creativeBootstrap
  const matchStatus=saved?'READY':(['PENDING','FAILED'].includes(bootstrap?.state)?bootstrap.state:'NOT_STARTED')
- return {ok:true,brandId,canDecide,canSearchLibrary,canViewOriginalLink,...(filters?{browseFilters:filters,platforms:discovery.platforms,scriptTypes:discovery.scriptTypes}:{}),hasMore,...(nextCursor?{nextCursor}:{}),matchStatus,matchError:matchStatus==='FAILED'?(bootstrap?.error||'creative_match_failed'):null,matchUpdatedAt:bootstrap?.updatedAt||saved?.createdAt?.toISOString()||null,matchKeywords:saved?.input?.matchKeywords||'',brandKeywordRevision:(tagResult as any)?.revision,keywordsChanged:!!(tagResult as any)?.revision&&saved?.input?.brandKeywordRevision!==(tagResult as any).revision,matchingTags:tagResult?.tags.map((t:any)=>t.label)||[],matchingTagDefinitions:tagResult?.tags||[],matchingTagsUnavailable:!tagResult,matchingRulesChanged,needsRefresh:!saved||matchingRulesChanged||Date.now()-new Date(saved.createdAt).getTime()>=30*60000,refreshedAt:saved?.createdAt?.toISOString()||null,videoResolutionIncomplete,items:browseMediaItems(withBrainstormUsage(items,entries,choices),brandId)}
+ return {ok:true,brandId,canDecide,canSearchLibrary,canViewOriginalLink,...(catalogCapable?{browseMode,...(catalog?{catalogCategories:discovery.catalogCategories}:{} )}:{}),...(filters?{browseFilters:filters,platforms:discovery.platforms,scriptTypes:discovery.scriptTypes}:{}),hasMore,...(nextCursor?{nextCursor}:{}),matchStatus,matchError:matchStatus==='FAILED'?(bootstrap?.error||'creative_match_failed'):null,matchUpdatedAt:bootstrap?.updatedAt||saved?.createdAt?.toISOString()||null,matchKeywords:saved?.input?.matchKeywords||'',brandKeywordRevision:(tagResult as any)?.revision,keywordsChanged:!!(tagResult as any)?.revision&&saved?.input?.brandKeywordRevision!==(tagResult as any).revision,matchingTags:tagResult?.tags.map((t:any)=>t.label)||[],matchingTagDefinitions:tagResult?.tags||[],matchingTagsUnavailable:!tagResult,matchingRulesChanged,needsRefresh:!saved||matchingRulesChanged||Date.now()-new Date(saved.createdAt).getTime()>=30*60000,refreshedAt:saved?.createdAt?.toISOString()||null,videoResolutionIncomplete,items:browseMediaItems(withBrainstormUsage(items,entries,choices),brandId)}
 }
 export async function decideSavedBrainstorm(userId:string,brandId:string,body:any,db:any=prisma){
  if(!body||body.action!=='decideSaved'||Object.keys(body).some(k=>!['action','creativeId','expectedRevision','decision'].includes(k))||typeof body.creativeId!=='string'||!body.creativeId||body.creativeId.length>200||!/^[a-f0-9]{64}$/.test(body.expectedRevision||'')||!['like','dislike','defer'].includes(body.decision))throw nativeError('invalid_brainstorm_request',400)

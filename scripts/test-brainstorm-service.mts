@@ -484,3 +484,51 @@ const firstPage=await openDiscovery('all')
 const nextPage=(usage:string)=>browse(null,()=>api.listBrainstorm('user','brand',db,true,firstPage.nextCursor,true,{...filters,usage}))
 assert.equal((await nextPage('all')).hasMore,false)
 await assert.rejects(nextPage('replicated'),/brainstorm_cursor_changed/)
+
+let interview:'missing'|'saved'|'unknown'|'indeterminate'='missing',interviewReads=0
+db.brandPlanInterview={findFirst:async(args:any)=>{
+ assert.deepEqual(args,{where:{brandId:'brand'},select:{id:true}})
+ interviewReads++
+ if(interview==='unknown')throw Error('temporary_store_failure')
+ if(interview==='indeterminate')return undefined
+ return interview==='saved'?{id:'interview'}:null
+}}
+const catalogId='cre_public_catalog',catalogRow={id:catalogId,matchScore:null,matchingPolicy:'catalog-browse-v1',time,keywordTagIds:[],reason:'',labels:['hot']}
+const category={id:'tax_noodles',labelZh:'面食',labelEn:'Noodles',tags:[{id:'tag_breakfast',label:'早餐'}]}
+const scopedFilters={...filters,categoryId:category.id}
+clients.fetchBrowseDiscovery=async(input:any)=>{
+ discoveryRequests.push(input)
+ if(input.browseMode==='catalog'){
+  assert.deepEqual(input.brandTagContext,{brandId:'brand'});assert.deepEqual(input.knownIds,[])
+  return {items:input.after||input.onlyId&&input.onlyId!==catalogId?[]:[catalogRow],hasMore:!input.after&&!input.onlyId,platforms:['tiktok'],scriptTypes:[],catalogCategories:[category]}
+ }
+ return {items:[],hasMore:false,platforms:[],scriptTypes:[],brandTags:{tags:[]}}
+}
+const catalogPage=(cursor?:string,capable=true)=>browse(null,()=>api.listBrainstorm('user','brand',db,true,cursor,true,scopedFilters,capable))
+const existingRows=rows.length
+write=false
+const catalog=await catalogPage()
+assert.equal(catalog.browseMode,'catalog');assert.deepEqual(catalog.catalogCategories,[category])
+assert.equal(catalog.canDecide,false);assert.equal(catalog.canSearchLibrary,false)
+assert.equal(catalog.items[0].sourceId,catalogId);assert.equal(catalog.items[0].matchScore,null)
+assert.equal(rows.length,existingRows)
+assert.equal(discoveryRequests.at(-1).filters.categoryId,category.id)
+assert.equal((await catalogPage(catalog.nextCursor)).hasMore,false)
+assert.equal(discoveryRequests.at(-1).afterTime,time)
+assert.equal((await catalogPage(undefined,false)).browseMode,undefined);assert.equal(discoveryRequests.at(-1).browseMode,undefined)
+const candidate=await browse(null,()=>api.favoriteCandidates('user','brand',{sourceId:catalogId},db))
+assert.equal(candidate[0].idea.matchScore,null)
+await assert.rejects(browse(null,()=>api.copyBrainstorm('user','brand',{action:'copy',requestKey:'catalog-denied-001',sourceId:catalogId,sourceDigest:'a'.repeat(64)},db)),/brainstorm_access_denied|creative_edit_forbidden/)
+const beforeUnauthorized=interviewReads
+access=false
+await assert.rejects(catalogPage(),/brainstorm_access_denied/)
+assert.equal(interviewReads,beforeUnauthorized,'authorization precedes interview lookup')
+access=true;write=true
+for(const [state,mode] of [['saved','personalized'],['unknown','unknown'],['indeterminate','unknown']] as const){
+ interview=state
+ const scoped=await catalogPage()
+ assert.equal(scoped.browseMode,mode)
+ assert.equal(scoped.catalogCategories,undefined)
+ assert.equal(discoveryRequests.at(-1).browseMode,undefined)
+}
+console.log('PASS empty interview catalog with canonical absence only; authorized read and existing write/library grants; unknown, saved and legacy keep personalized; stable category cursor')
