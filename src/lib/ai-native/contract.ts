@@ -18,7 +18,7 @@ export type BriefIntent = {kind:'brand_brief';brandId:string;goal:string;artifac
 export type PlanningBinding={id:string;month:string;platform:string;excludeCreativeIds:string[]}
 export type DiscoveryIntent = {skuWorkflow?:true;planningRequest?:PlanningBinding;kind:'creative_discovery';requireMaterials?:boolean;poolIdeaId?:string;automaticDaily?:boolean;recoveryOfTaskId?:string;recoveryVersion?:string;brandId:string;goal:string;artifactPath:string;requestKey:string;userId:string}
 export type AutopilotIntent = {kind:'autopilot';runId:string;brandId:string;goal:string;artifactPath:string;requestKey:string;userId:string}
-export type ConversationIntent = {calendarContext?:import('../calendarNoteContext').CalendarContext;profileSection?:'brand_information'|'interview'|'marketing_plan';afterTaskId?:string;conversationId?:string;autoSavePlanning?:boolean;contextSessionId?:string;currentPage?:UiPage;planningDraftContext?:string;planningScope?:PlanningScope;kind:'conversation';topic:'general'|'brand_planning';history:Array<{role:'user'|'assistant';content:string}>;brandId:string;goal:string;artifactPath:string;requestKey:string;userId:string}
+export type ConversationIntent = {calendarContext?:import('../calendarNoteContext').CalendarContext;profileSection?:'brand_information'|'interview'|'marketing_plan';afterTaskId?:string;conversationId?:string;autoSavePlanning?:boolean;contextSessionId?:string;currentPage?:UiPage;planningDraftContext?:string;planningScope?:PlanningScope;kind:'conversation';topic:'general'|'brand_planning'|'video_script';history:Array<{role:'user'|'assistant';content:string}>;brandId:string;goal:string;artifactPath:string;requestKey:string;userId:string}
 export type SkuIntent = SkuBinding & {kind:'sku_proposal'|'creative_adaptation';decisionDigest?:string;autopilotRunId?:string;requireMaterials?:boolean;brandId:string;goal:string;artifactPath:string;requestKey:string;userId:string}
 export type NativeIntent = VideoRewriteIntent | CreativeIntent | BriefIntent | DiscoveryIntent | AutopilotIntent | ConversationIntent | SkuIntent
 export function nativeError(code:string,statusCode=400) { return Object.assign(new Error(code),{code,statusCode}) }
@@ -81,6 +81,7 @@ export function conversationFrom(content:string,intent:ConversationIntent){
   if(value.brandId!==intent.brandId)throw nativeError('reply_brand_id_mismatch')
   if(typeof value.content!=='string'||!value.content.trim())throw nativeError('reply_content_required')
   if(typeof value.contextDigest!=='string'||!/^[a-f0-9]{64}$/.test(value.contextDigest))throw nativeError('reply_context_digest_invalid')
+  if(intent.topic==='video_script')for(const key of Object.keys(value))if(!['kind','brandId','content','contextDigest'].includes(key))delete value[key]
   if(intent.planningScope&&(intent.planningScope.mode==='draft'||value.planningDraft!==undefined))value.planningDraft=validatePlanningDraft(value.planningDraft,{...intent.planningScope,mode:'draft'})
   else if(value.planningDraft!==undefined)throw nativeError('unexpected_planning_draft')
   // Display metadata is optional: malformed decoration must not reject prose.
@@ -118,11 +119,12 @@ export function conversationInput(body:any){
   if(body.currentPage!==undefined&&!isUiPage(body.currentPage))throw nativeError('invalid_current_page')
   const history=body.history??[]
   if(!Array.isArray(history)||history.length>20||history.some((t:any)=>!t||!['user','assistant'].includes(t.role)||typeof t.content!=='string'||t.content.length>12000))throw nativeError('invalid_conversation_history')
-  if(body.topic!==undefined&&!['general','brand_planning'].includes(body.topic))throw nativeError('invalid_conversation_topic')
+  if(body.topic!==undefined&&!['general','brand_planning','video_script'].includes(body.topic))throw nativeError('invalid_conversation_topic')
   if(body.profileSection!==undefined&&!['brand_information','interview','marketing_plan'].includes(body.profileSection))throw nativeError('invalid_profile_section')
   if(body.planningDraftContext!==undefined&&(typeof body.planningDraftContext!=='string'||body.planningDraftContext.length>32000||!body.planningScope))throw nativeError('invalid_planning_draft_context')
   const scope=body.planningScope===undefined?undefined:planningScope(body.planningScope)
-  const topic=scope||body.topic==='brand_planning'||/商家访谈|商家訪談|merchant interview/i.test(body.goal)||/AMC\s*营销专家|宣传重心|年度(?:推广|营销|行銷)计划|品牌(?:策划|规划|定位|访谈|营销|洞察)|卖点|营销(?:策划|方案|计划|策略)|推广(?:方案|计划|活动)|brand (?:planning|strategy|positioning|interview)|marketing (?:plan|strategy)|selling points|campaign plan|insight report/i.test(body.goal)?'brand_planning':'general'
+  if(body.topic==='video_script'&&(scope||body.profileSection||body.autoSavePlanning||body.calendarContext||body.planningDraftContext))throw nativeError('invalid_video_script_conversation')
+  const topic=body.topic==='video_script'?'video_script':scope||body.topic==='brand_planning'||/商家访谈|商家訪談|merchant interview/i.test(body.goal)||/AMC\s*营销专家|宣传重心|年度(?:推广|营销|行銷)计划|品牌(?:策划|规划|定位|访谈|营销|洞察)|卖点|营销(?:策划|方案|计划|策略)|推广(?:方案|计划|活动)|brand (?:planning|strategy|positioning|interview)|marketing (?:plan|strategy)|selling points|campaign plan|insight report/i.test(body.goal)?'brand_planning':'general'
   if(history.reduce((length:number,turn:{content:string})=>length+turn.content.length,0)>60000)throw nativeError('conversation_history_too_large',413)
   return {...(calendarContext?{calendarContext}:{}),...(body.profileSection?{profileSection:body.profileSection}:{}),...(body.afterTaskId?{afterTaskId:body.afterTaskId}:{}),...(body.conversationId?{conversationId:body.conversationId}:{}),...(body.autoSavePlanning===true&&scope?.stage==='marketing_plan'?{autoSavePlanning:true}:{}),...(body.contextSessionId?{contextSessionId:body.contextSessionId}:{}),...(body.currentPage?{currentPage:body.currentPage}:{}),...(scope?{planningScope:scope}:{}),...(body.planningDraftContext!==undefined?{planningDraftContext:body.planningDraftContext}:{}),history:history.map(({role,content}:ConversationIntent['history'][number])=>({role,content})),topic} as Pick<ConversationIntent,'calendarContext'|'profileSection'|'afterTaskId'|'conversationId'|'autoSavePlanning'|'contextSessionId'|'history'|'topic'|'planningScope'|'planningDraftContext'|'currentPage'>
 }

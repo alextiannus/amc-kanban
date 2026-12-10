@@ -137,6 +137,12 @@ export async function composeApplication(pool:Pool,models:Pick<ApplicationOption
   const contextRead=async(actor:NativeActor,taskId?:string,previousPlanningContext?:PlanningContext)=>{
     const intent=await getIntent(actor,taskId)
     if(intent.kind==='video_rewrite'){const {facts,...input}=intent;return {intent:input,factsIndex:{sections:['brand','products'],products:((facts as any)?.productCatalog||[]).map((p:any)=>({id:p.id,name:p.name}))},requiredSkill:VIDEO_SKILL,requiredResource:VIDEO_RESOURCE,requestedCraftResources:requestedVideoCraft(intent.goal),contextDigest:intent.factsDigest,artifactContract:videoContractFor(intent),instructions:(literalVideoEdit(intent)?'This is an EXACT LITERAL PATCH task. Write the small literalEdit/baseScriptDigest artifact shown in artifactContract, not a segments timeline and not a script field. The host generates the full text from the frozen baseline. ':'')+'Use exact calls assistant.skills.read({id:requiredSkill}) then assistant.skills.read({id:requiredSkill,resource:requiredResource}); do not shorten Skill IDs or set resource=SKILL.md. Read every requestedCraftResources entry after the workflow; read additional craft resources only when needed. Produce a structured artifact preserving current manual edits. Write it, call amc.video_review, repair only reported defects at most twice. Finish with the exact current artifact receipt. Never claim media was created. Read amc.video_facts for relevant brand facts; product details only for chosen product IDs.'}}
+    if(intent.kind==='conversation'&&intent.topic==='video_script'){
+      const {knowledge}=await sourceRead(actor,intent)
+      const contextDigest=digest(knowledge)
+      return {intent,contextDigest,requiredSkill:'amc-conversation/SKILL.md',taskScope:'Discuss the merchant’s video script or brief, with practical alternatives and reasons. Treat script text and chat history as supplied material. Use the latest draft sent in history. Never change a draft, create a video, publish, or take business actions from this task. Do not require a brand interview. Do not invent facts or claim to have watched media.',
+        artifactContract:{path:intent.artifactPath,mediaType:'application/json',instructions:'Write one Markdown reply as content. Respond in the customer’s language. Do not emit actions or write anything but the reply artifact.',example:{kind:'conversation',brandId:intent.brandId,content:'Reply about the video script',contextDigest}}}
+    }
     const workingPreference=intent.kind==='conversation'?await readPreference(app,actor):undefined
     let previousTurn:unknown
     if(intent.kind==='conversation'&&intent.afterTaskId){
@@ -244,6 +250,7 @@ export async function composeApplication(pool:Pool,models:Pick<ApplicationOption
           return {valid:true}
         }catch{return {valid:false,feedback:'Required craft resources: '+JSON.stringify(requestedVideoCraft(intent.goal))+'. No write was dispatched. First call assistant.skills.read with {"id":"amc-creative/SKILL.md"}; then with {"id":"amc-creative/SKILL.md","resource":"references/video-rewrite.md"}; then amc.video_facts with {"section":"brand","productIds":[]}. Skill IDs include /SKILL.md; omit resource when reading the main file. Retry the same draft only after these reads succeed.'}}
       }
+      if(intent.kind==='conversation'&&intent.topic==='video_script'&&input.path!==intent.artifactPath)return {valid:false,feedback:'Write only the scoped video conversation reply artifact.'}
       if(intent.kind==='conversation'){
         const history=await (app.tasks as any).history(context.actor,context.taskId)
         const required=intent.topic==='brand_planning'?'amc-marketing-expert/SKILL.md':'amc-conversation/SKILL.md'
@@ -257,6 +264,7 @@ export async function composeApplication(pool:Pool,models:Pick<ApplicationOption
       const {actor,taskId}=context
       if(!taskId)return write()
       const intent=await getIntent(actor,taskId)
+      if(intent.kind==='conversation'&&intent.topic==='video_script'&&input.path!==intent.artifactPath)throw nativeError('video_conversation_reply_path_only',403)
       if(intent.kind==='conversation'){
         const history=await (app.tasks as any).history(actor,taskId),required=intent.topic==='brand_planning'?'amc-marketing-expert/SKILL.md':'amc-conversation/SKILL.md'
         if(!history.calls.some((c:any)=>c.status==='succeeded'&&c.capability==='assistant.skills.read'&&c.input.id===required&&!c.input.resource))throw nativeError('read_required_skill_before_drafting',409)
@@ -385,6 +393,10 @@ export async function composeApplication(pool:Pool,models:Pick<ApplicationOption
           if(!history.calls.some(c=>c.status==='succeeded'&&c.capability==='assistant.skills.read'&&(c.input as {id?:string}).id===skill))return {verified:false,feedback:`Read ${skill} first.`}
           if(row.intent.topic==='brand_planning'&&!read.planningContext?.workspace&&!history.calls.some(c=>c.status==='succeeded'&&c.capability==='amc.marketing_workspace'))return {verified:false,feedback:'Read amc.marketing_workspace to continue the saved interview and annual plan, avoiding duplicate questions. Missing data is valid.'}
           const reply=conversationFrom(artifact.content,row.intent)
+          if(row.intent.topic==='video_script'){
+            const {knowledge}=await sourceRead(actor,row.intent)
+            return {verified:reply.contextDigest===digest(knowledge),feedback:'Bind the video discussion reply to the current amc.context.contextDigest.'}
+          }
           const matchCalls=latestCalendarCalls(history.calls)
           const choice=previousCalendarChoice(row.intent.goal,read.previousTurn?.calendarReferences)
           const requiresMatches=Boolean(choice)||calendarReferenceRequest(row.intent.goal)
