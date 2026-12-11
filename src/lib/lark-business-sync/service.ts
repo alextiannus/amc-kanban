@@ -75,7 +75,7 @@ async function snapshot(cutoff:Date){
   return prisma.$transaction(async(tx:any)=>{
     const users=await tx.user.findMany({where:{type:'HUMAN',createdAt:{lt:cutoff}},select:{id:true,country:true}})
     const brands=await tx.brand.findMany({where:{createdAt:{lt:cutoff}},select:{id:true,name:true,ownerId:true,owners:{select:{userId:true}},subscriptions:{where:{createdAt:{lt:cutoff},id:{notIn:ignoredHistoricalSubscriptionIds}},orderBy:{createdAt:'desc'},select:{id:true,status:true,feeWaived:true,totalDueUsd:true,paidAt:true,createdAt:true,contractEndDate:true,trialStartsAt:true,trialEndsAt:true}}}})
-    const subscriptions=await tx.brandSubscription.findMany({where:{createdAt:{lt:cutoff},id:{notIn:ignoredHistoricalSubscriptionIds}},select:{id:true,createdAt:true,currency:true,totalDueUsd:true,durationMonths:true,brand:{select:{name:true}}}})
+    const subscriptions=await tx.brandSubscription.findMany({where:{createdAt:{lt:cutoff},id:{notIn:ignoredHistoricalSubscriptionIds}},select:{id:true,createdAt:true,currency:true,feeWaived:true,totalDueUsd:true,durationMonths:true,brand:{select:{name:true}}}})
     const receipts=await tx.paymentReceipt.findMany({where:{paidAt:{lt:cutoff}},select:{id:true,paidAt:true,receivedCents:true,order:{select:{currency:true}}}})
     return {users,brands,subscriptions,receipts}
   },{isolationLevel:'RepeatableRead',timeout:30000})
