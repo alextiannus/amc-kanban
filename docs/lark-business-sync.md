@@ -1,0 +1,27 @@
+# AMC经营数据每日Lark同步
+
+历史ID AMC-20261211-LARK-BUSINESS-SYNC-001。当前代码实现，发布及真实同步结果见共享VERSION_HISTORY.md；不以代码存在代表上线。
+
+## 调度与管理
+
+运行于AMC Kanban服务，由instrumentation注册常驻worker，每分钟检查持久nextRunAt。目标Asia/Singapore每天02:00，重启后补跑到期任务；不是本机Codex任务。新连接默认安排下一次02:00，首次数据更新由管理员立即执行。运行时数据库session advisory lock覆盖配置、刷新及同步，跨实例仅一个执行者。失败15分钟退避；未知创建需核对原业务主键，缺失时停止创建并报告人工对账，禁止盲目重发。
+
+管理员接口 `/api/admin/lark-business-sync`：GET返回脱敏配置及最近10次回执。POST JSON action：`connect`（附配置了Lark客户端的brandId）、`poll`、`run`、`pause`。connect仅登录会话，跨站请求拒绝；读取/运行可使用现有管理员个人API授权。实际执行重验绑定用户HUMAN/ADMIN/ACTIVE和authVersion，撤权后不写入。
+
+个人Lark授权使用现有应用的设备授权流程，仅请求表结构、记录读取/创建/更新及offline_access。用户手动批准后poll完成连接，随后支持刷新。应用secret和个人token都用现有基础设施密钥AES-GCM加密入专用配置，不输出给浏览器，不借用商家个人连接，不退回bot，不复制本机DPoP密钥。应用标识由显式选择的现有品牌配置读取。停用只关闭调度，不删除台账。
+
+## 来源与字段所有权
+
+目标Base `MkwDbhd4ga15w5sDOs4lnVBWgde`。本轮核对字典12条与9表结构，不修改口径及2027目标。每次同步先核对目标字段/选项，读取完整分页、检查唯一键，最多200条串行写入，统一读回比较全部来源字段。日期和来源数量保存在服务端运行回执。
+
+- 用户与品牌 `tbljwxHGtPcDWWGi`：主键`amc:user:<User.id>:brand:<Brand.id>`，无品牌用户为`amc:user:<User.id>`；从BrandOwner及legacy ownerId读取真实所有关系。写用户ID、品牌名称、明确SG/MY的用户市场；无订阅标注册未付费，有有效trial日期标试用，有ACTIVE且paidAt证据、非豁免且未过期标付费在服。活跃度、首次使用、订阅KPI档位、2000用户目标、存活及内容达标没有证据不自动填。多人同品牌多行；用户数必须按User.id去重，不按行数或品牌数计数。
+- 订单与回款 `tblw9WaDQZFNrNyn`：订阅主键`amc:subscription:<id>`，真实品牌名称、周期、明确USD报价应收；历史totalDueUsd绝不写入实收净回款。PaymentReceipt已到账且receivedCents不为空时主键`amc:receipt:<id>`，记录币种与到账日期，暂不将含税gross作为净回款。2027以前统一测试期不计入2100份；以后也不在缺少成交份数/市场/渠道依据时自动计入。历史明确排除的订阅沿用既有排除清单。
+- 渠道、续约、投流增值、激励、主理人补贴和目标实绩：现有数据尚不形成完整权威映射，保留人工维护，不拿空表证明零业务。尚未读取ERP财务收据或退款明细，因此不宣称财务覆盖完整。
+
+保留人工备注、主责销售、渠道、风险、验收、合同签约状态、激励审批与目标。未知不补0，不推定付费或已交付。当前有效台账快照使用一致生产读取截止时间，并记录上一完整新加坡自然日标签；不伪造过去时点的数据库状态，不提供未经实现的逐日历史快照或收入归因。
+
+## 验证
+
+`node --import tsx scripts/test-lark-business-sync.mts`验证时区/边界、同用户多品牌、防重、人工字段保留、豁免不冒充付费、gross不冒充net及测试期隔离；provider测试验证分页、矩阵协议、错误及部分创建响应。完整typecheck和生产构建、实际生产连接、首次写入回读分别验证。真实回款为0条仅是当前AMC PaymentReceipt表观察，不代表公司无收入。
+
+服务内运维命令：`node --import tsx scripts/lark-business-sync.mts status|poll|run|pause`。首次连接使用`connect <现有HUMAN管理员邮箱> <已配置Lark应用的品牌ID>`，返回新生成的用户授权链接；仅在服务内执行，不导出数据库或密钥。用户批准后执行poll，再执行run做首次同步，最后status及独立Lark读取验收。配置/运行结果输出固定AMC_LARK_JOB标记，不输出token。
