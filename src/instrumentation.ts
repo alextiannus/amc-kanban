@@ -39,6 +39,8 @@ export async function register() {
     startVoiceTaskWorker()
     const { startAssetAnalysisWorker } = await import('./lib/asset-analysis/worker')
     startAssetAnalysisWorker()
+    const { startBusinessSyncWorker } = await import('./lib/lark-business-sync/service')
+    startBusinessSyncWorker()
     const { startImmediErpWorker } = await import('./lib/integrations/immediErpWorker')
     startImmediErpWorker()
     const { startSubscriptionQuotationWorker } = await import('./lib/subscription/quotationService')

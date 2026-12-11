@@ -8,6 +8,7 @@ datasource db {
 }
 
 model User {
+  businessSyncConnections LarkBusinessSync[]
   larkConnections LarkUserConnection[]
   larkOAuthStates LarkOAuthState[]
   inboxReceipts InboxReceipt[]
@@ -2501,4 +2502,33 @@ model PaymentReceipt {
   createdAt      DateTime     @default(now())
 
   @@unique([orderId, periodKey])
+}
+
+// Dedicated administrator-owned personal Lark connection; never a merchant connection.
+model LarkBusinessSync {
+  id String @id @default("default")
+  enabled Boolean @default(false)
+  baseToken String
+  ownerId String
+  owner User @relation(fields:[ownerId],references:[id])
+  authVersion Int
+  appId String
+  appSecretCipher String
+  tokenCipher String?
+  expiresAt DateTime? @db.Timestamptz
+  deviceCipher String?
+  deviceExpiresAt DateTime? @db.Timestamptz
+  nextRunAt DateTime @db.Timestamptz
+  lastRun Json?
+  updatedAt DateTime @default(now()) @db.Timestamptz
+}
+model LarkBusinessSyncRun {
+  id String @id
+  businessDate String
+  trigger String
+  state String @default("RUNNING")
+  startedAt DateTime @default(now()) @db.Timestamptz
+  finishedAt DateTime? @db.Timestamptz
+  summary Json?
+  @@index([startedAt])
 }
