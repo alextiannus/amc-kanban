@@ -17,6 +17,7 @@ import { actorFromContext, writeAuditLog } from '@/lib/audit'
 import { eventEmitter } from '@/lib/events'
 import { sanitizePostFastDraftControls } from '@/lib/integrations/postfast'
 import { calendarDraftQuery } from '@/lib/calendarDraftQuery'
+import { createHash } from 'node:crypto'
 
 const DRAFT_SELECT = {
   id: true,
@@ -331,6 +332,13 @@ async function createDraft(request: Request, { params }: Params) {
     return NextResponse.json({ error: 'postUrl must be an http(s) URL or null' }, { status: 400 })
   }
   const platformPostId = optionalString(body.platformPostId)
+  if (status === 'scheduled' && !platformPostId) {
+    return NextResponse.json({ code: 'DRAFT_SCHEDULE_CONFIRMATION_REQUIRED', error: '请提交排期并等待 PostFast 确认。' }, { status: 422 })
+  }
+  const scheduleFromDraftId = optionalString(body.scheduleFromDraftId)
+  if (body.scheduleFromDraftId !== undefined && (!scheduleFromDraftId || status !== 'draft' || !scheduledAt || platformPostId || postUrl || publishedAt || body.videoJobId !== undefined || body.createTask === true)) {
+    return NextResponse.json({ error: '添加排期账号需要原帖、排期时间和未提交的草稿。' }, { status: 422 })
+  }
   if (mediaMode === SHORT_VIDEO_CAROUSEL && ['pending_review', 'scheduled', 'publishing'].includes(status)) {
     try {
       await validateShortVideoDraft(prisma, {
@@ -349,6 +357,7 @@ async function createDraft(request: Request, { params }: Params) {
     return NextResponse.json({ error: 'videoJobId requires a draft-only save' }, { status: 400 })
   }
   let videoReplay = false
+  let scheduleReplay = false
   const draft = await prisma.$transaction(async (tx: any) => {
     const boundAccount = await resolveDraftAccount(tx, brandId, accountId, status === 'draft' && !scheduledAt && !publishedAt && !platformPostId && !postUrl && body.createTask !== true)
     if (mediaMode === SHORT_VIDEO_CAROUSEL) {
@@ -356,6 +365,29 @@ async function createDraft(request: Request, { params }: Params) {
     }
     accountId = boundAccount.id
     body.accountId = accountId
+    const scheduleKey = scheduleFromDraftId && scheduledAt
+      ? createHash('sha256').update(JSON.stringify([scheduleFromDraftId, accountId, scheduledAt.toISOString()])).digest('hex')
+      : null
+    const scheduleScope = `draft-schedule-copy:${brandId}`
+    const scheduleRequestHash = scheduleKey && createHash('sha256').update(JSON.stringify({
+      caption, mediaUrls, assetIds, coverAssetId, gbpLocationId, mediaMode, instagramPublishType,
+      controls: parsedPostfastControls.controls, hashtags: normalizeStringArray(body.hashtags),
+    })).digest('hex')
+    if (scheduleKey && scheduledAt) {
+      const record = await tx.idempotencyRecord.findUnique({ where: { scope_key: { scope: scheduleScope, key: scheduleKey } } })
+      if (record) {
+        const existing = typeof record.response?.draftId === 'string' && await tx.contentDraft.findFirst({
+          where: { id: record.response.draftId, brandId, accountId }, select: DRAFT_SELECT,
+        })
+        if (!existing || record.requestHash !== scheduleRequestHash || existing.scheduledAt?.getTime() !== scheduledAt.getTime()) {
+          throw new SocialAccountBindingError('该账号已有排期草稿，请从草稿列表核对或编辑后重试。', 409, 'SCHEDULE_COPY_CHANGED')
+        }
+        scheduleReplay = true
+        return existing
+      }
+      const source = await tx.contentDraft.findFirst({ where: { id: scheduleFromDraftId, brandId }, select: { accountId: true } })
+      if (!source || source.accountId === accountId) throw new SocialAccountBindingError('请选择原帖以外的发布账号。', 422, 'SCHEDULE_COPY_SOURCE_INVALID')
+    }
     if (videoJobId) {
       const receipt = await videoDraftReceipt(tx, brandId, videoJobId, normalizeStringArray(body.mediaUrls), accountId)
       if ('error' in receipt) return { videoError: receipt.error, status: receipt.status }
@@ -491,6 +523,16 @@ async function createDraft(request: Request, { params }: Params) {
       })
     }
 
+    if (scheduleKey && scheduleRequestHash && scheduledAt) {
+      await tx.idempotencyRecord.create({ data: {
+        scope: scheduleScope,
+        key: scheduleKey,
+        requestHash: scheduleRequestHash,
+        expiresAt: new Date(Math.max(scheduledAt.getTime(), Date.now()) + 30 * 24 * 60 * 60 * 1000),
+        statusCode: 201,
+        response: { draftId: created.id },
+      } })
+    }
     return tx.contentDraft.findUniqueOrThrow({ where: { id: created.id }, select: DRAFT_SELECT })
   }).catch((error: unknown) => {
     if (error instanceof ShortVideoDraftError) return { mediaModeError: error.message } as const
@@ -499,6 +541,7 @@ async function createDraft(request: Request, { params }: Params) {
 
   if (draft.mediaModeError) return NextResponse.json({ error: draft.mediaModeError }, { status: 422 })
   if (draft.videoError) return NextResponse.json({ error: draft.videoError }, { status: draft.status })
+  if (scheduleReplay) return NextResponse.json({ ok: true, draft, replayed: true })
 
   if (newTask) {
     const session = await getSession()
@@ -550,8 +593,8 @@ function normalizeOptionalPastDate(value: unknown, fallback: Date | null): Date 
 
 export async function POST(request: Request, context: Params) {
   try { return await createDraft(request, context) } catch (error) {
-    if (error && typeof error === 'object' && 'status' in error && [400,404,409,422].includes(Number(error.status))) return NextResponse.json({ error: 'message' in error ? String(error.message) : '封面保存失败' }, { status: Number(error.status) })
     if (error instanceof SocialAccountBindingError) return NextResponse.json({ error: error.message, code: error.code }, { status: error.status })
+    if (error && typeof error === 'object' && 'status' in error && [400,404,409,422].includes(Number(error.status))) return NextResponse.json({ error: 'message' in error ? String(error.message) : '封面保存失败' }, { status: Number(error.status) })
     throw error
   }
 }

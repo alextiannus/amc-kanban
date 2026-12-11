@@ -6,6 +6,8 @@ import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import * as draftMarkers from '../src/lib/brand-plan/creativeDraftMarker.ts'
 import { sanitizePostFastDraftControls } from '../src/lib/integrations/postfast.ts'
+import * as shortVideoCarousel from '../src/lib/shortVideoCarousel.ts'
+import * as shortVideoDraft from '../src/lib/shortVideoDraft.ts'
 
 let allowed = true
 let writes = 0
@@ -38,6 +40,8 @@ const prisma = {
   $transaction: async (task: any) => task({ ...prisma, $queryRaw: async () => [{ locked: true }] }),
 }
 const deps: Record<string, any> = {
+  '@/lib/shortVideoCarousel': shortVideoCarousel,
+  '@/lib/shortVideoDraft': shortVideoDraft,
   '@/lib/asset-library/covers': {},
   '@/lib/socialAccountPlaceholder': { resolveDraftAccount, draftPlatform },
   '@/lib/socialAccountLocks': { lockBrandSync },

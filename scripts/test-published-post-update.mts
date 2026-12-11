@@ -127,6 +127,10 @@ platform = 'instagram'
 const mode = shortVideoCarousel.SHORT_VIDEO_CAROUSEL
 const mediaUrls = [3, 1, 2, 10, 4, 6, 5, 7, 9, 8].map(index => `https://cdn.example.test/clip-${index}.mp4`)
 record = { ...original, status: 'draft', postUrl: null, platformPostId: null, publishedAt: null, scheduledAt: null, mediaUrls: [] }
+const noReceipt = await patch({ status: 'scheduled', scheduledAt: new Date(Date.now() + 600_000).toISOString() })
+assert.equal(noReceipt.status, 422)
+assert.equal((await noReceipt.json()).code, 'DRAFT_SCHEDULE_CONFIRMATION_REQUIRED')
+assert.equal(record.status, 'draft')
 assert.equal((await patch({ mediaMode: mode, mediaUrls })).status, 200)
 assert.equal(record.instagramPublishType, 'TIMELINE')
 assert.equal(record.mediaMode, mode)

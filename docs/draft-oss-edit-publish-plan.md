@@ -169,16 +169,19 @@
    - 用途：草稿分页列表；支持 `status` 服务端筛选，并返回品牌全量状态计数。
 6. `POST /api/brands/:id/drafts`
    - 用途：新建草稿（支持 AI Bot）。
+   - 已排期帖子添加目标账号时，传 `status: draft`、`scheduleFromDraftId`、`accountId` 和 `scheduledAt`。按品牌、原帖、账号和排期时间返回同一草稿 ID。直接创建 `scheduled` 要求已有 `platformPostId`。
 7. `GET /api/brands/:id/drafts/:draftId`
    - 用途：草稿详情。
 8. `PATCH /api/brands/:id/drafts/:draftId`
    - 用途：在线编辑草稿（正文、素材、排期）。
+   - 保存排期时间可用于准备提交。直接将草稿切换为 `scheduled` 要求已有 `platformPostId`。
 9. `GET /api/brands/:id/drafts/:draftId/revisions`
    - 用途：版本历史。
 10. `POST /api/brands/:id/drafts/:draftId/revert`
    - 用途：回滚到指定版本。
 11. `POST /api/brands/:id/drafts/:draftId/publish`
    - 用途：从草稿发起发布（立即/定时/审核）。
+   - Kanban 和 MM 首次提交指定排期使用 `PATCH /api/brands/:id/drafts/:draftId/submit`，传 `initialSchedule: true`。复用已有提交结果及有效队列任务。时间过近或过期返回 `POST_SCHEDULE_EXPIRED`，由操作人选新时间。
 12. `POST /api/brands/:id/drafts/:draftId/retry-publish`
    - 用途：失败重试。
 13. `POST /api/brands/:id/drafts/sync-statuses`

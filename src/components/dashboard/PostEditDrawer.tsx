@@ -46,6 +46,7 @@ import { instagramDraftMedia } from '@/lib/instagramDraftMedia'
 import AssetPickerPagination from './AssetPickerPagination'
 import { useBrandAssetPage, type BrandPickerAsset } from '@/hooks/useBrandAssetPage'
 import { useI18n } from '@/lib/i18n'
+import { submitDraftSchedule, type DraftScheduleResult } from '@/lib/submitDraftSchedule'
 import { callGeminiDirect } from '@/lib/gemini-direct'
 import { COPYWRITER_ROSTER, draftAccountIdForCopywriter, platformAliases } from '@/lib/copywriters'
 import {
@@ -314,6 +315,7 @@ export default function PostEditDrawer({
   const [aigcBlocked, setAigcBlocked] = useState(false)
   const [newAigcValue, setNewAigcValue] = useState(false)
   const [saving, setSaving] = useState(false)
+  const scheduledSaveLock = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const postUrlClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const postUrlInputRef = useRef<HTMLInputElement | null>(null)
@@ -896,7 +898,7 @@ export default function PostEditDrawer({
     return false
   }
 
-  const saveDraft = async (nextStatus?: string, captionOverride?: string, accountIdsOverride?: string[]): Promise<DraftItem[] | null> => {
+  const saveDraft = async (nextStatus?: string, captionOverride?: string, accountIdsOverride?: string[], scheduleCopies = false): Promise<DraftItem[] | null> => {
     if (aigcBlocked) return null
     let activeCaption = captionOverride !== undefined ? captionOverride : caption
     if (!activeCaption.trim() && contentIdea.trim()) {
@@ -909,7 +911,11 @@ export default function PostEditDrawer({
       return null
     }
     if (mediaUploadLock.current) return null
-    const activeAccountIds = accountIdsOverride || selectedAccountIds
+    let activeAccountIds = accountIdsOverride || selectedAccountIds
+    const originalAccountId = selectedDraft?.accountId ?? selectedDraft?.account?.id
+    if (scheduleCopies && originalAccountId) {
+      activeAccountIds = [originalAccountId, ...activeAccountIds.filter(id => id !== originalAccountId)]
+    }
     if (!checkShortVideoAction(activeAccountIds, nextStatus === 'pending_review' || nextStatus === 'scheduled')) return null
     if (activeAccountIds.length === 0) {
       setError('请至少选择一位 Copywriter')
@@ -961,37 +967,70 @@ export default function PostEditDrawer({
 
         // Create new drafts for additional accounts
         const otherAccounts = activeAccountIds.slice(1)
-        if (otherAccounts.length > 0) {
-          const results = await Promise.all(
-            otherAccounts.map(async (accId) => {
-              const resCreate = await fetch(`/api/brands/${brandId}/drafts`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  caption: trimmedCaption,
-                  hashtags: parseTags(hashtags),
-                  accountId: accId,
-                  gbpLocationId: gbpLocationForAccount(accId),
-                  ...(isTiktokAccount(accId) ? { postfastControls: { tiktokIsAigc: selectedDraft.postfastControls?.tiktokIsAigc === true } } : {}),
-                  scheduledAt: fromDateTimeLocal(scheduledAt),
-                  agentNote: formattedAgentNote,
-                  status: nextStatus || 'draft',
-                  mediaUrls,
-            ...mediaModePayload,
-                  assetIds: selectedAssetIds,
-                  coverAssetId: shortVideos ? undefined : coverAssetId,
-                  creativeHooks: creativeHooks.trim(),
-                  ...viralScriptPayloadForAccount(accId),
-                }),
-              })
-              const jsonCreate = await resCreate.json().catch(() => ({}))
-              if (resCreate.ok && jsonCreate.draft) {
-                return jsonCreate.draft
-              }
-              throw new Error(jsonCreate.error || `创建 ${accId} 平台草稿失败`)
+        const scheduleAtForCopies = json.draft?.scheduledAt
+        if (scheduleCopies && otherAccounts.length && !scheduleAtForCopies) throw new Error(t('请先选择发布时间。', 'Choose a publishing time first.'))
+        const additionalDrafts = await Promise.all(otherAccounts.map(async (accountId): Promise<{
+          accountId: string; draft?: DraftItem; result?: DraftScheduleResult
+        }> => {
+          const path = `/api/brands/${brandId}/drafts`
+          try {
+            const resCreate = await fetch(path, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                caption: trimmedCaption,
+                hashtags: parseTags(hashtags),
+                accountId,
+                gbpLocationId: gbpLocationForAccount(accountId),
+                ...(isTiktokAccount(accountId) ? { postfastControls: { tiktokIsAigc: newAigcValue } } : {}),
+                scheduledAt: scheduleCopies ? scheduleAtForCopies : fromDateTimeLocal(scheduledAt),
+                ...(scheduleCopies ? { scheduleFromDraftId: selectedDraft.id } : {}),
+                agentNote: formattedAgentNote,
+                status: nextStatus === 'scheduled' ? 'draft' : nextStatus || 'draft',
+                mediaUrls,
+                ...mediaModePayload,
+                assetIds: selectedAssetIds,
+                coverAssetId: shortVideos ? undefined : coverAssetId,
+                creativeHooks: creativeHooks.trim(),
+                ...viralScriptPayloadForAccount(accountId),
+              }),
             })
-          )
-          results.forEach(d => { if (d) savedDrafts.push(d) })
+            const jsonCreate = await resCreate.json().catch(() => ({}))
+            if (!resCreate.ok || !jsonCreate.draft?.id) {
+              if (scheduleCopies && (resCreate.status >= 500 || resCreate.status === 408 || resCreate.ok)) return { accountId, result: { mode: 'unknown' } }
+              throw new Error(jsonCreate.error || `创建 ${accountId} 平台草稿失败`)
+            }
+            const draft = jsonCreate.draft
+            const result = scheduleCopies ? await submitDraftSchedule(`${path}/${draft.id}`) : undefined
+            return { accountId, draft, result }
+          } catch (error) {
+            if (!scheduleCopies) throw error
+            return { accountId, result: error instanceof TypeError
+              ? { mode: 'unknown' }
+              : { mode: 'failed', error: error instanceof Error ? error.message : undefined } }
+          }
+        }))
+        const copyResults = additionalDrafts.flatMap(({ accountId, draft, result }) => {
+          if (draft) savedDrafts.push(draft)
+          return result ? [{ accountId, result }] : []
+        })
+        if (copyResults.length) {
+          const labels = {
+            scheduled: t('已排期', 'Scheduled'), queued: t('发布中', 'Publishing'),
+            approval_required: t('待审核', 'Pending review'), published: t('已发布', 'Published'),
+            draft: t('已保存草稿，请先检查账号配置', 'Draft saved. Check the account configuration.'),
+            failed: t('提交失败', 'Submission failed'), unknown: t('结果待核对，请刷新发布列表确认', 'Result unconfirmed. Refresh the publishing list to check.'),
+          }
+          const summary = copyResults.map(({ accountId, result }) => {
+            const account = accounts.find(item => item.id === accountId)
+            return `${account?.displayName || account?.handle || accountId} · ${'error' in result && result.error ? result.error : labels[result.mode]}`
+          }).join('\n')
+          if (copyResults.some(({ result }) => ['draft', 'failed', 'unknown'].includes(result.mode))) {
+            setError(summary)
+            onSuccess()
+            return null
+          }
+          alert(summary)
         }
       } else {
         // Create new drafts for all accounts
@@ -1717,7 +1756,7 @@ Return the output strictly in a valid JSON array format, containing:
         {/* Drawer Body */}
         <div className="flex-1 space-y-4 overflow-y-auto p-5 scrollbar-thin">
           {error && (
-            <div className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-300">
+            <div className="whitespace-pre-line rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-300">
               {error}
             </div>
           )}
@@ -1913,7 +1952,7 @@ Return the output strictly in a valid JSON array format, containing:
                       <button
                         key={copywriter.id}
                         type="button"
-                        disabled={isPublished || aigcBlocked}
+                        disabled={isPublished || aigcBlocked || (isScheduled && (selectedDraft?.accountId ?? selectedDraft?.account?.id) === effectiveId)}
                         title={title}
                         onClick={() => {
                           setSelectedAccountIds(prev =>
@@ -1952,11 +1991,11 @@ Return the output strictly in a valid JSON array format, containing:
 
               {selectedAccountIds.some(isTiktokAccount) && (
                 <TiktokAigcControl key={postId || 'new'}
-                  value={selectedDraft ? selectedDraft.postfastControls?.tiktokIsAigc === true : newAigcValue}
-                  readOnly={!!selectedDraft && (['publishing', 'published', 'done'].includes(selectedDraft.status) || !!selectedDraft.platformPostId || !!selectedDraft.publishedAt)}
+                  value={selectedDraft && isTiktokAccount(selectedDraft.accountId || selectedDraft.account?.id || '') ? selectedDraft.postfastControls?.tiktokIsAigc === true : newAigcValue}
+                  readOnly={!!selectedDraft && isTiktokAccount(selectedDraft.accountId || selectedDraft.account?.id || '') && (['publishing', 'published', 'done'].includes(selectedDraft.status) || !!selectedDraft.platformPostId || !!selectedDraft.publishedAt)}
                   disabled={saving || loading || isAiGenerating} onBlockedChange={setAigcBlocked}
                   onSave={async (value) => {
-                    if (!selectedDraft) { setNewAigcValue(value); return }
+                    if (!selectedDraft || !isTiktokAccount(selectedDraft.accountId || selectedDraft.account?.id || '')) { setNewAigcValue(value); return }
                     const res = await fetch(`/api/brands/${brandId}/drafts/${selectedDraft.id}`, {
                       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({ postfastControls: { tiktokIsAigc: value } }),
@@ -2701,11 +2740,17 @@ Return the output strictly in a valid JSON array format, containing:
               <button
                 disabled={aigcBlocked || saving || mediaUploading || googleLocationBlocked}
                 onClick={async () => {
-                  const saved = await saveDraft('scheduled')
-                  if (saved) {
-                    onClose()
-                    onSuccess()
-                    alert(saved.some(draft => draft.status === 'publishing') ? '修改已保存，已进入后台重新排期队列' : '排期内容已更新')
+                  if (scheduledSaveLock.current) return
+                  scheduledSaveLock.current = true
+                  try {
+                    const saved = await saveDraft('scheduled', undefined, undefined, true)
+                    if (saved) {
+                      onClose()
+                      onSuccess()
+                      if (saved.length === 1) alert(saved[0].status === 'publishing' ? '修改已保存，已进入后台重新排期队列' : '排期内容已更新')
+                    }
+                  } finally {
+                    scheduledSaveLock.current = false
                   }
                 }}
                 className="rounded-md border border-slate-200 px-4 py-2 text-sm font-bold text-slate-655 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"

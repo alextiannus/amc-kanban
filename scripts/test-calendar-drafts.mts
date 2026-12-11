@@ -5,6 +5,7 @@ import * as creativeVisibility from '../src/lib/brand-plan/creativeVisibility.ts
 import * as creativeRevisionContract from '../src/lib/brand-plan/creativeRevisionContract.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import ts from 'typescript'
 import { calendarDraftQuery } from '../src/lib/calendarDraftQuery.ts'
 
@@ -29,6 +30,10 @@ let user: any = null
 let allowed = false
 let reads = 0
 const deps: Record<string, any> = {
+  'node:crypto': { createHash },
+  '@/lib/asset-library/covers': {},
+  '@/lib/shortVideoCarousel': {},
+  '@/lib/shortVideoDraft': {},
   '@/lib/brand-plan/creativeVisibility': creativeVisibility,
   '@/lib/brand-plan/creativeRevisionContract': creativeRevisionContract,
   '@/lib/videoDraftReceipt': {},

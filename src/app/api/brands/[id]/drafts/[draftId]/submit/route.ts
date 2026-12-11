@@ -55,6 +55,7 @@ export async function PATCH(request: Request, { params }: Params) {
       actorId: actor.id,
       note: typeof body.note === 'string' ? body.note : null,
       immediatePublish: body.publishType === 'immediate',
+      initialSchedule: body.initialSchedule === true,
       confirmedUnknownResult: actor.type === 'HUMAN' && body.confirmedUnknownResult === true,
     })
 

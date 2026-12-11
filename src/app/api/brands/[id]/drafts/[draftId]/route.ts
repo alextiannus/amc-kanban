@@ -94,7 +94,7 @@ async function lockCurrentDraft(client: any, brandId: string, draftId: string) {
   // adoption can establish a link after the route's first read.
   await client.$queryRaw`SELECT "id" FROM "BrandKnowledge" WHERE "brandId" = ${brandId} FOR UPDATE`
   await client.$queryRaw`SELECT "id" FROM "ContentDraft" WHERE "id" = ${draftId} FOR UPDATE`
-  const current = await client.contentDraft.findUnique({where: {id: draftId}, select: {brandId: true, accountId: true, scheduledAt: true, agentNote: true, mediaMode: true, mediaUrls: true, status: true, updatedAt: true}})
+  const current = await client.contentDraft.findUnique({where: {id: draftId}, select: {brandId: true, accountId: true, scheduledAt: true, agentNote: true, mediaMode: true, mediaUrls: true, status: true, updatedAt: true, platformPostId: true, publishedAt: true}})
   if (!current || current.brandId !== brandId) throw new CreativeDraftLinkConflict()
   return {current, linked: await isLinkedCreativeDraft(client, brandId, draftId)}
 }
@@ -428,8 +428,14 @@ async function patchDraft(request: Request, { params }: Params) {
   const draft = await prisma.$transaction(async (tx: any) => {
     await lockBrandSync(tx, brandId, true)
     const {current, linked} = await lockCurrentDraft(tx, brandId, draftId)
+    if (platformPostIdUpdate === null && current.platformPostId !== existing.platformPostId) {
+      throw new SocialAccountBindingError('排期已变化，请刷新后再保存。', 409, 'DRAFT_SCHEDULE_CHANGED')
+    }
     if ((shortVideoEdit || current.mediaMode === SHORT_VIDEO_CAROUSEL) && current.updatedAt.getTime() !== existing.updatedAt.getTime()) {
       return 'media-mode-conflict' as const
+    }
+    if (nextStatus?.trim().toLowerCase() === 'scheduled' && (!current.platformPostId?.trim() || current.publishedAt)) {
+      throw new SocialAccountBindingError('请提交排期并等待 PostFast 确认。', 422, 'DRAFT_SCHEDULE_CONFIRMATION_REQUIRED')
     }
     if (changesCreativeSchedule(body, current) && (isReservedCreativeDraft(current.agentNote) || linked)) {
       throw new CreativeDraftLinkConflict()
@@ -457,7 +463,7 @@ async function patchDraft(request: Request, { params }: Params) {
         coverAssetId: coverAssetIdUpdate,
         hashtags: Array.isArray(body.hashtags) ? normalizeStringArray(body.hashtags) : undefined,
         scheduledAt: typeof body.scheduledAt === 'string' ? (body.scheduledAt ? new Date(body.scheduledAt) : null) : undefined,
-        status: replaceShortSchedule ? 'draft' : nextStatus,
+        status: replaceShortSchedule || (platformPostIdUpdate === null && !movingBackFromSchedule) ? 'draft' : nextStatus,
         platformPostId: platformPostIdUpdate,
         postUrl: postUrlUpdate,
         publishedAt: publishedAtUpdate,
@@ -711,8 +717,8 @@ export async function DELETE(request: Request, { params }: Params) {
 class CreativeDraftLinkConflict extends Error {}
 export async function PATCH(request: Request, context: Params) {
   try { return await patchDraft(request, context) } catch (error) {
-    if (error && typeof error === 'object' && 'status' in error && [400,404,409,422].includes(Number(error.status))) return NextResponse.json({ error: 'message' in error ? String(error.message) : '封面保存失败' }, { status: Number(error.status) })
     if (error instanceof SocialAccountBindingError) return NextResponse.json({ error: error.message, code: error.code }, { status: error.status })
+    if (error && typeof error === 'object' && 'status' in error && [400,404,409,422].includes(Number(error.status))) return NextResponse.json({ error: 'message' in error ? String(error.message) : '封面保存失败' }, { status: Number(error.status) })
     throw error
   }
 }

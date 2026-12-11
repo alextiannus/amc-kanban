@@ -28,6 +28,7 @@ import {
   findActivePostfastDeliveryJob,
 } from '@/lib/postfastDelivery'
 import { shouldQueuePostfastDelivery } from '@/lib/postfastDeliveryPolicy'
+import { hasPostfastScheduleLeadTime, initialScheduleDraftWhere, INITIAL_SCHEDULE_STATUSES } from '@/lib/draftScheduling'
 
 
 type SubmitDraftInput = {
@@ -40,6 +41,7 @@ type SubmitDraftInput = {
   /** Override auto-scheduling urgency. 'urgent' = publish ASAP; default 'normal' = smart slot */
   urgency?: 'normal' | 'urgent'
   immediatePublish?: boolean
+  initialSchedule?: boolean
   confirmedUnknownResult?: boolean
   retryTaskId?: string
 }
@@ -115,6 +117,29 @@ export async function submitDraftForDelivery(input: SubmitDraftInput) {
     },
   })
   if (!draft) return { ok: false as const, status: 404, error: 'Draft not found' }
+  const scheduleExpired = { ok: false as const, status: 422, code: 'POST_SCHEDULE_EXPIRED', error: '请重新选择至少 1 分钟后的发布时间。' }
+  if (input.initialSchedule) {
+    if (draft.status === 'scheduled' && draft.platformPostId) {
+      return { ok: true as const, mode: 'scheduled' as const, draft, postId: draft.platformPostId }
+    }
+    if (draft.status === 'published' || draft.status === 'done') {
+      return { ok: true as const, mode: 'published' as const, draft }
+    }
+    if (draft.status === 'pending_review') {
+      return { ok: true as const, mode: 'approval_required' as const, draft }
+    }
+    if (draft.status === 'publishing' && !draft.deliveryFailureCode) {
+      const job = await findActivePostfastDeliveryJob(draft.id)
+      if (job && job.status !== 'RESULT_UNKNOWN') {
+        return { ok: true as const, mode: 'queued' as const, queued: true as const, jobId: job.id, status: job.status, draft }
+      }
+    }
+    if (draft.deliveryFailureCode === POSTFAST_RESULT_UNKNOWN || draft.deliveryFailureCode === 'POSTFAST_PUBLISH_TIMEOUT'
+      || !INITIAL_SCHEDULE_STATUSES.includes(draft.status) || draft.platformPostId || draft.publishedAt) {
+      return { ok: false as const, status: 409, code: 'POSTFAST_RESULT_CONFIRMATION_REQUIRED', error: '请先核对这条草稿的排期结果。' }
+    }
+    if (!hasPostfastScheduleLeadTime(draft.scheduledAt)) return scheduleExpired
+  }
   const shortVideoMode = draft.mediaMode === SHORT_VIDEO_CAROUSEL
   if (shortVideoMode && (draft.publishedAt || ['published', 'done'].includes(draft.status))) {
     return { ok: false as const, status: 409, error: '此多段视频已发布。' }
@@ -136,7 +161,7 @@ export async function submitDraftForDelivery(input: SubmitDraftInput) {
     }
   }
   if (draft.account?.unboundAt) return { ok: false as const, status: 409, code: 'ACCOUNT_UNBOUND', error: '该账号已解除绑定，请先选择有效的绑定账号。' }
-  const immediatePublish = !!(input.immediatePublish || input.note === '立即发布')
+  const immediatePublish = !input.initialSchedule && !!(input.immediatePublish || input.note === '立即发布')
 
   if (draft.deliveryFailureCode === POSTFAST_RESULT_UNKNOWN && !input.confirmedUnknownResult) {
     return {
@@ -324,10 +349,10 @@ export async function submitDraftForDelivery(input: SubmitDraftInput) {
       return { ok: false as const, status: 409, code: 'SHORT_VIDEO_ALREADY_SCHEDULED', error: '此多段视频已排期，请通过重新排期操作修改。' }
     }
     const updated = await prisma.$transaction(async (tx: any) => {
-      if (shortVideoMode) {
+      if (shortVideoMode || input.initialSchedule) {
         const locked = await tx.contentDraft.updateMany({
-          where: { id: draft.id, updatedAt: draft.updatedAt, publishedAt: null },
-          data: { status: 'pending_review', rejectionNote: null },
+          where: { id: draft.id, ...(input.initialSchedule ? initialScheduleDraftWhere(draft.updatedAt) : { updatedAt: draft.updatedAt, publishedAt: null }) },
+          data: { status: 'pending_review', rejectionNote: null, ...(input.initialSchedule ? { deliveryFailureCode: null, deliveryFailureAt: null } : {}) },
         })
         if (locked.count !== 1) return null
       }
@@ -435,14 +460,14 @@ export async function submitDraftForDelivery(input: SubmitDraftInput) {
 
 
   // status is already 'publishing' — set by the atomic lock above. Only clear rejectionNote.
-  if (!input.approvedVideoPost && !shortVideoMode) await prisma.contentDraft.update({ where: { id: draft.id }, data: { rejectionNote: null } })
+  if (!input.approvedVideoPost && !shortVideoMode && !input.initialSchedule) await prisma.contentDraft.update({ where: { id: draft.id }, data: { rejectionNote: null } })
 
 
   // ── Auto-schedule: if no scheduledAt, get the optimal time from the scheduling API ──
   // This is the unified enforcement point: ALL submissions (AI, human, voice, bulk)
   // go through the smart scheduling algorithm. Only urgency='urgent' gets a near-slot.
   let resolvedScheduledAt = input.approvedVideoPost?new Date(input.approvedVideoPost.scheduledAt):draft.scheduledAt
-  const isRescheduleRequested = typeof input.note === 'string' &&
+  const isRescheduleRequested = !input.initialSchedule && typeof input.note === 'string' &&
     (input.note.includes('重新智能排期') || input.note.includes('智能重新排期'))
 
   if (immediatePublish) {
@@ -479,6 +504,7 @@ export async function submitDraftForDelivery(input: SubmitDraftInput) {
   // (required by their API), the user explicitly chose immediate publish — the post will
   // be live within minutes. Write 'published' directly so the UI reflects reality.
   // For scheduled posts: only mark as 'scheduled' if the time is genuinely in the future.
+  if (input.initialSchedule && !hasPostfastScheduleLeadTime(resolvedScheduledAt)) return scheduleExpired
   const scheduled = !immediatePublish && isFuture(resolvedScheduledAt)
 
   const mediaItems = buildPostfastMediaItems({
@@ -489,7 +515,7 @@ export async function submitDraftForDelivery(input: SubmitDraftInput) {
   const coverImage = shortVideoMode ? undefined : buildPostfastCoverImage(draft.coverAsset)
 
   if (input.approvedVideoPost || shortVideoMode || shouldQueuePostfastDelivery(mediaItems)) {
-    const draftUpdatedAt = shortVideoMode ? draft.updatedAt : (await prisma.contentDraft.findUniqueOrThrow({ where: { id: draft.id } })).updatedAt
+    const draftUpdatedAt = shortVideoMode || input.initialSchedule ? draft.updatedAt : (await prisma.contentDraft.findUniqueOrThrow({ where: { id: draft.id } })).updatedAt
     let job
     try {
       job = await enqueuePostfastDelivery({
@@ -498,6 +524,7 @@ export async function submitDraftForDelivery(input: SubmitDraftInput) {
         actorId: input.actorId,
         note: input.note,
         immediatePublish,
+        initialSchedule: input.initialSchedule,
         scheduled,
         draftUpdatedAt,
         previousSchedule: shortVideoMode && draft.platformPostId
@@ -529,6 +556,9 @@ export async function submitDraftForDelivery(input: SubmitDraftInput) {
         return { ok: false as const, status: 409, error: '发布正在进行中，请稍候再试。' }
       }
       throw error
+    }
+    if (input.initialSchedule && job.status === 'RESULT_UNKNOWN') {
+      return { ok: false as const, status: 409, code: 'POSTFAST_RESULT_CONFIRMATION_REQUIRED', error: '请先核对这条草稿的排期结果。' }
     }
     const queuedDraft = await prisma.contentDraft.findUniqueOrThrow({
       where: { id: draft.id },
@@ -566,12 +596,13 @@ export async function submitDraftForDelivery(input: SubmitDraftInput) {
         where: {
           id: input.draftId,
           brandId: input.brandId,
-          status: { not: 'publishing' },
+          ...(input.initialSchedule ? initialScheduleDraftWhere(draft.updatedAt) : { status: { not: 'publishing' } }),
         },
         data: {
           status: 'publishing',
           deliveryFailureCode: null,
           deliveryFailureAt: null,
+          ...(input.initialSchedule ? { rejectionNote: null } : {}),
         },
       }))
     } catch (error) {
@@ -580,7 +611,7 @@ export async function submitDraftForDelivery(input: SubmitDraftInput) {
     }
     if (lockResult.count === 0) {
       const activeJob = await findActivePostfastDeliveryJob(input.draftId)
-      if (activeJob) {
+      if (activeJob && (!input.initialSchedule || activeJob.status !== 'RESULT_UNKNOWN')) {
         const currentDraft = await prisma.contentDraft.findUnique({ where: { id: input.draftId } })
         return {
           ok: true as const,
@@ -592,6 +623,7 @@ export async function submitDraftForDelivery(input: SubmitDraftInput) {
           warnings: validationWarnings,
         }
       }
+      if (input.initialSchedule) return { ok: false as const, status: 409, code: 'POSTFAST_RESULT_CONFIRMATION_REQUIRED', error: '草稿状态已变化，请刷新核对。' }
       return { ok: false as const, status: 409, error: '发布正在进行中，请稍候再试。' }
     }
   }

@@ -18,6 +18,7 @@ import {
 } from '@/lib/integrations/postfast'
 import { syncBrandDraftStatuses, POSTFAST_RESULT_UNKNOWN } from '@/lib/syncDraftStatuses'
 import { SHORT_VIDEO_CAROUSEL } from '@/lib/shortVideoCarousel'
+import { hasPostfastScheduleLeadTime, initialScheduleDraftWhere, POSTFAST_MIN_SCHEDULE_LEAD_MS } from '@/lib/draftScheduling'
 
 export const POSTFAST_DELIVERY_ACTIVE_STATUSES = ['QUEUED', 'TRANSFERRING', 'CREATING_POST', 'RESULT_UNKNOWN'] as const
 
@@ -36,6 +37,7 @@ export type PostfastDeliveryPayload = {
   actorId: string
   note?: string | null
   immediatePublish: boolean
+  initialSchedule?: boolean
   scheduled: boolean
   draftUpdatedAt: string
   approvedContentRevision?:string
@@ -95,6 +97,7 @@ export async function enqueuePostfastDelivery(input: {
   actorId: string
   note?: string | null
   immediatePublish: boolean
+  initialSchedule?: boolean
   scheduled: boolean
   draftUpdatedAt: Date
   approvedRevision?:string
@@ -112,6 +115,7 @@ export async function enqueuePostfastDelivery(input: {
     actorId: input.actorId,
     note: input.note,
     immediatePublish: input.immediatePublish,
+    ...(input.initialSchedule ? { initialSchedule: true } : {}),
     scheduled: input.scheduled,
     draftUpdatedAt: input.draftUpdatedAt.toISOString(),
     approvedContentRevision:input.approvedContentRevision,
@@ -149,15 +153,17 @@ export async function enqueuePostfastDelivery(input: {
       where: {
         id: input.draftId,
         brandId: input.brandId,
-        status: { not: 'publishing' },
-        ...(shortVideoMode ? { updatedAt: input.draftUpdatedAt, publishedAt: null } : {}),
+        ...(input.initialSchedule ? initialScheduleDraftWhere(input.draftUpdatedAt) : {
+          status: { not: 'publishing' },
+          ...(shortVideoMode ? { updatedAt: input.draftUpdatedAt, publishedAt: null } : {}),
+        }),
       },
       data: {
         status: 'publishing',
         deliveryFailureCode: null,
         deliveryFailureAt: null,
+        ...(shortVideoMode || input.initialSchedule ? { rejectionNote: null } : {}),
         ...(shortVideoMode ? {
-          rejectionNote: null,
           ...(input.publish.scheduledAt ? { scheduledAt: new Date(input.publish.scheduledAt) } : {}),
           ...(input.previousSchedule ? { platformPostId: null } : {}),
         } : {}),
@@ -170,6 +176,7 @@ export async function enqueuePostfastDelivery(input: {
         orderBy: { createdAt: 'desc' },
       })
       if (activeAfterLock) return activeAfterLock
+      if (input.initialSchedule) throw new SocialAccountBindingError('草稿已变化，请刷新并核对排期。', 409, 'POSTFAST_RESULT_CONFIRMATION_REQUIRED')
       if (shortVideoMode) throw new SocialAccountBindingError('草稿在校验期间已更新，请刷新后重新提交。', 409, 'SHORT_VIDEO_DRAFT_CHANGED')
       throw new Error('Draft is already publishing without an active PostFast delivery job.')
     }
@@ -583,6 +590,12 @@ async function processClaimedJob(job: Awaited<ReturnType<typeof claimNextJob>>, 
     return 'failed' as const
   }
 
+  const originalScheduledAt = payload.publish.scheduledAt ? new Date(payload.publish.scheduledAt) : null
+  if (payload.initialSchedule && !hasPostfastScheduleLeadTime(originalScheduledAt)) {
+    await markPermanentFailure(job, 'POST_SCHEDULE_EXPIRED', '原排期已过或过近，请重新选择发布时间。')
+    return 'failed' as const
+  }
+
   await updateDraftStage(job.draftId, '大视频正在从 OBS 流式传输到 PostFast。')
   const state = parseMediaState(job.mediaState)
   const storedByIdentity = new Map(state.items.map((item) => [item.identity, item.storageKey]))
@@ -638,8 +651,12 @@ async function processClaimedJob(job: Awaited<ReturnType<typeof claimNextJob>>, 
     return queueRetry(job, 'POSTFAST_JOB_BUDGET_EXHAUSTED', 'Media transfer completed too close to the job deadline; post creation was safely deferred.')
   }
 
-  const originalScheduledAt = payload.publish.scheduledAt ? new Date(payload.publish.scheduledAt) : null
-  const delayed = !payload.approvedContentRevision && !payload.immediatePublish && !!originalScheduledAt && originalScheduledAt.getTime() <= Date.now() + 60_000
+  if (payload.initialSchedule && !hasPostfastScheduleLeadTime(originalScheduledAt)) {
+    await markPermanentFailure(job, 'POST_SCHEDULE_EXPIRED', '原排期已过或过近，请重新选择发布时间。')
+    return 'failed' as const
+  }
+  const delayed = !payload.initialSchedule && !payload.approvedContentRevision && !payload.immediatePublish
+    && !!originalScheduledAt && originalScheduledAt.getTime() <= Date.now() + POSTFAST_MIN_SCHEDULE_LEAD_MS
   const effectiveScheduledAt = payload.immediatePublish || delayed
     ? new Date(Date.now() + 2 * 60_000).toISOString()
     : payload.publish.scheduledAt

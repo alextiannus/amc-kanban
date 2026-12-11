@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import ts from 'typescript'
 import * as postContract from '../src/lib/video-assistant/post-contract.ts'
+import * as draftScheduling from '../src/lib/draftScheduling.ts'
 
 let job: any
 let fail = true
@@ -34,6 +35,9 @@ const deps: Record<string, any> = {
   'node:crypto': { createHash, randomUUID },
   '@/lib/prisma': { prisma: db },
   '@/lib/socialAccountBinding': { lockAccountBinding: async () => {}, assertAccountBound: () => {} },
+  '@/lib/socialAccountLocks': { lockBrandSync: async () => {} },
+  '@/lib/shortVideoCarousel': { SHORT_VIDEO_CAROUSEL: 'SHORT_VIDEO_CAROUSEL' },
+  '@/lib/draftScheduling': draftScheduling,
   '@/lib/integrations/huaweiObs': { persistDraftSnapshotToObs: async () => {} },
   '@/lib/syncDraftStatuses': { POSTFAST_RESULT_UNKNOWN: 'POSTFAST_RESULT_UNKNOWN' },
   './feedbackService': { processDraftCuration: async () => {} },
@@ -85,3 +89,16 @@ for (const field of ['tiktokIsAigc', 'tiktokBrandOrganic']) {
   }
 }
 console.log('PASS AIGC/own-brand queue snapshots and retry delivery for immediate/scheduled, on/off/legacy settings')
+
+const future = new Date(Date.now() + 3600_000).toISOString()
+await loaded.exports.enqueuePostfastDelivery({
+  brandId: 'brand', draftId: 'draft', actorId: 'owner', draftUpdatedAt: new Date(),
+  immediatePublish: false, scheduled: true, initialSchedule: true,
+  publish: { platform: 'tiktok', accountId: 'account', caption: 'Scheduled content', scheduledAt: future, mediaItems: [] },
+})
+assert.equal(job.payload.initialSchedule, true)
+const beforeExpired = requests.length
+job.payload.publish.scheduledAt = new Date(Date.now() - 1000).toISOString()
+assert.equal(await loaded.exports.processClaimedJob(job, Date.now() + 120000), 'failed')
+assert.equal(job.lastErrorCode, 'POST_SCHEDULE_EXPIRED')
+assert.equal(requests.length, beforeExpired, 'expired first schedules must not publish immediately')

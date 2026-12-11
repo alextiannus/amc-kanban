@@ -14,6 +14,7 @@ import { buildPostfastMediaItems } from '../src/lib/publishMedia.ts'
 import { draftMediaIdentity } from '../src/lib/draftMedia.ts'
 import { SHORT_VIDEO_CAROUSEL } from '../src/lib/shortVideoCarousel.ts'
 import { SocialAccountBindingError } from '../src/lib/socialAccountIdentity.ts'
+import * as draftScheduling from '../src/lib/draftScheduling.ts'
 
 const PORT = 4021
 const BASE_URL = `http://127.0.0.1:${PORT}`
@@ -108,6 +109,7 @@ async function verifyCarouselRetry() {
     'node:crypto': crypto, '@/lib/prisma': { prisma },
     '@/lib/integrations/huaweiObs': { persistDraftSnapshotToObs: async () => {} },
     '@/lib/shortVideoCarousel': { SHORT_VIDEO_CAROUSEL },
+    '@/lib/draftScheduling': draftScheduling,
     '@/lib/syncDraftStatuses': { POSTFAST_RESULT_UNKNOWN: 'POSTFAST_RESULT_UNKNOWN' },
     './feedbackService': { processDraftCuration: async () => {} },
     '@/lib/integrations/postfast': {
