@@ -23,3 +23,5 @@
 ## 验证
 
 `node --import tsx scripts/test-lark-business-sync.mts`验证时区/边界、同用户多品牌、防重、人工字段保留、豁免不冒充付费、gross不冒充net及测试期隔离；provider测试验证分页、矩阵协议、错误及部分创建响应。完整typecheck和生产构建、实际生产连接、首次写入回读分别验证。真实回款为0条仅是当前AMC PaymentReceipt表观察，不代表公司无收入。
+
+服务内运维命令：`node --import tsx scripts/lark-business-sync.mts status|poll|run|pause`。首次连接使用`connect <现有HUMAN管理员邮箱> <已配置Lark应用的品牌ID>`，返回新生成的用户授权链接；仅在服务内执行，不导出数据库或密钥。用户批准后执行poll，再执行run做首次同步，最后status及独立Lark读取验收。配置/运行结果输出固定AMC_LARK_JOB标记，不输出token。
