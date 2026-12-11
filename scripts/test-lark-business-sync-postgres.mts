@@ -33,10 +33,10 @@ const first=await runBusinessSync('manual');assert.equal(first.state,'SUCCEEDED'
 const again=await runBusinessSync('manual');assert.equal(again.state,'SUCCEEDED');assert.equal(again.tables.users.created,0);assert.equal(again.tables.users.unchanged,1)
 assert.equal([...ledgers.get(TABLES.users)!.values()][0]['备注'],'人工备注')
 const due=await runBusinessSync('scheduled');assert.equal(due.state,'NOT_DUE')
-await prisma.user.create({data:{email:'unknown@example.invalid',password:'fixture'}});unknown=true
+await prisma.user.create({data:{email:'unknown@example.invalid',password:'fixture',createdAt:new Date('2026-01-01')}});unknown=true
 const uncertain=await runBusinessSync('manual');assert.equal(uncertain.state,'UNKNOWN')
 const reconciled=await runBusinessSync('manual');assert.equal(reconciled.state,'SUCCEEDED');assert.equal(ledgers.get(TABLES.users)!.size,2)
-await prisma.user.create({data:{email:'unresolved@example.invalid',password:'fixture'}});loseCreate=true
+await prisma.user.create({data:{email:'unresolved@example.invalid',password:'fixture',createdAt:new Date('2026-01-01')}});loseCreate=true
 assert.equal((await runBusinessSync('manual')).state,'UNKNOWN')
 const blocked=await runBusinessSync('manual');assert.equal(blocked.error,'LARK_UNKNOWN_CREATE_REQUIRES_RECONCILIATION');assert.equal(ledgers.get(TABLES.users)!.size,2)
 await prisma.user.update({where:{id:user.id},data:{status:'SUSPENDED'}})
