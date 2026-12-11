@@ -80,9 +80,9 @@ creative_quality_review
 
 When unified model management is active, its published default and task exceptions take precedence over legacy local profile selection. The local sequence above applies to the pre-activation compatibility path.
 
-### Stable Audio music (implemented locally; deployment pending)
+### 背景音乐模型切换
 
-Background music supports the `stability` protocol and `stable-audio-3` through Kanban unified model management. Configure the encrypted connection at `https://api.stability.ai`, music/audio_output capabilities, 600000 ms timeout and zero submission retries. Selecting the music default also replaces existing MiniMax music exceptions in the same saved draft; preflight and publication remain required. Content generates one 10-120 second instrumental MP3, persists the async task ID and original secret-free profile before polling, resumes retrieval with the original credential revision, measures actual duration and checkpoints paid bytes before OBS persistence. Unknown submission outcomes and missing/expired results require reconciliation; they never trigger automatic resubmission. MiniMax TTS and historical music compatibility are retained.
+Kanban 统一模型后台支持在 Stable Audio 3 和豆包 Seed-Audio 1.5 之间切换默认配乐模型。稳定版默认使用 Stable Audio 3。豆包通过已有 CN Gateway 连接，复用其方舟按量凭据。切换时，跟随旧默认模型的音乐任务例外随草稿一起调整，预检和发布后生效。每次配乐生成使用 10–120 秒目标时长，产出一条纯配乐 MP3，成片沿用现有音轨和混音流程。已有配乐复用，进行中的任务按原模型取回结果。提交状态不明时进入人工核对，下载和转存失败时只恢复已生成的音频。
 
 ## 3. 创意应用与逐镜编辑
 

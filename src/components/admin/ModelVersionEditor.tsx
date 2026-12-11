@@ -1,7 +1,7 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import { modelCapabilityLabels } from './modelManagementView'
-import { RUNY_SEEDANCE_25_PRESET, QIANFAN_SEEDANCE_V2_PRESETS } from './modelPresets'
+import { ARK_MUSIC_PRESET, RUNY_SEEDANCE_25_PRESET, QIANFAN_SEEDANCE_V2_PRESETS } from './modelPresets'
 import type { ModelDefinition } from '../../lib/model-management/types'
 
 const field='w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2.5 text-sm'
@@ -55,7 +55,13 @@ export default function ModelVersionEditor({model,connections,busy,error,onClose
           <div className="flex flex-wrap gap-2">{QIANFAN_SEEDANCE_V2_PRESETS.map(preset=><button key={preset.modelName} type="button" onClick={()=>applyPreset(preset)} className="rounded-xl border border-blue-300 px-3 py-2 text-sm text-blue-700 dark:text-blue-300">{preset.modelName} 预设</button>)}</div>
           <p className="text-xs text-slate-500">四个型号可复用同一连接。首期支持 720p 和普通图片、视频参考；真人参考需认证，暂不开放。保存仅更新目录及草稿，验证并发布后才生效。未配置费率时费用未知。</p>
         </div>}
-        {selectedProtocol==='cn_gateway'&&!model&&<div className="space-y-2"><button type="button" onClick={applyRunyPreset} className="rounded-xl border border-blue-300 px-3 py-2 text-sm text-blue-700 dark:text-blue-300">使用 Runy Seedance 2.5 预设</button><p className="text-xs text-slate-500">复用当前网关连接。保存后可在模型目录选择，发布后生效；费率需按 Runy 实际价格填写。</p></div>}
+        {selectedProtocol==='cn_gateway'&&!model&&<div className="space-y-2">
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={applyRunyPreset} className="rounded-xl border border-blue-300 px-3 py-2 text-sm text-blue-700 dark:text-blue-300">使用 Runy Seedance 2.5 预设</button>
+            <button type="button" onClick={()=>applyPreset(ARK_MUSIC_PRESET)} className="rounded-xl border border-blue-300 px-3 py-2 text-sm text-blue-700 dark:text-blue-300">使用豆包 Seed-Audio 1.5 配乐预设</button>
+          </div>
+          <p className="text-xs text-slate-500">复用当前网关连接。保存后可在模型目录选择，发布后生效。Runy 费率需按实际价格填写。</p>
+        </div>}
         <label className="block text-sm">供应商连接<select aria-label="连接操作" className={field} value={mode} onChange={e=>setMode(e.target.value)}>{connections.length>0&&<option value="reuse">复用已有连接</option>}<option value="new">新增连接</option>{oldConnection&&<option value="edit">修改当前连接 / 更换密钥</option>}</select></label>
         {mode==='reuse'?<label className="block text-sm">选择连接<select className={field} value={connectionId} onChange={e=>setConnectionId(e.target.value)}>{connections.map(c=><option value={c.id} key={c.id}>{c.name} · {c.protocol} · {c.id.slice(0,8)}</option>)}</select><span className="text-xs text-slate-500">密钥已保存，无需重复填写。</span></label>:<div className="grid md:grid-cols-2 gap-3">
           <label className="text-sm">供应商名称<input required className={field} value={connection.name} onChange={e=>setConnection({...connection,name:e.target.value})} placeholder="例如 Kopix"/></label>

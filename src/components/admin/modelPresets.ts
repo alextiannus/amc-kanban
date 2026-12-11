@@ -1,5 +1,10 @@
 import type { ModelDefinition } from '../../lib/model-management/types'
 
+export const ARK_MUSIC_PRESET: ModelDefinition = {
+  name: '豆包 Seed-Audio 1.5 via CN Gateway', modelName: 'doubao-seed-audio-1-5-261128', isEnabled: true,
+  capabilities: ['music'], inputCapabilities: ['audio_output'], timeoutMs: 600000, maxRetries: 0,
+}
+
 export const QIANFAN_SEEDANCE_V2_PRESETS: ModelDefinition[] = ['S2.0', 'S2.0-Fast', 'S2.0-Mini', 'S2.5'].map(modelName => {
   const extended = modelName === 'S2.5'
   return {

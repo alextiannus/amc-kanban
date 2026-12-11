@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import {filterModels,groupIssues,modelUses,selectCapabilityDefault} from '../src/components/admin/modelManagementView.ts'
+import {ARK_MUSIC_PRESET} from '../src/components/admin/modelPresets.ts'
+import {assertMediaModel} from '../src/lib/model-management/executionContract.ts'
 const connections=[{id:'a',name:'Kopix'},{id:'b',name:'Gateway'}]
 const models=Array.from({length:26},(_,i)=>({id:String(i),connectionId:i%2?'a':'b',definition:{name:`Model ${String(i).padStart(2,'0')}`,modelName:`model-${i}`,isEnabled:i!==25,capabilities:[i%2?'text':'video_generation'],previousModelId:i===24?'23':undefined}}))
 const current={defaults:{text:'3'},exceptions:{}},draft={defaults:{text:'5'},exceptions:{'content:video_generation:tiktok':'2'}}
@@ -21,10 +23,8 @@ assert.deepEqual(groups.flatMap(g=>g.items).sort(),[...originals].sort())
 assert.equal(groups.find(g=>g.category==='任务路由')?.items.length,2)
 console.log('PASS: catalog search, filters, ordering, history, pagination and lossless issue grouping')
 
-const audioModels=[{id:'old-music',connectionId:'minimax'},{id:'speech',connectionId:'minimax'},{id:'new-music',connectionId:'stability'},{id:'other',connectionId:'other'}]
-const audioConnections=[{id:'minimax',protocol:'minimax'},{id:'stability',protocol:'stability'},{id:'other',protocol:'other'}]
 const audioSelection={defaults:{music:'old-music',speech_synthesis:'speech'},exceptions:{'content:music_generation:tiktok':'old-music','content:music':'old-music','content:tts_generation':'speech','content:music_generation:instagram':'other'}}
-const switched=selectCapabilityDefault(audioSelection,'music','new-music',audioModels,audioConnections)
+const switched=selectCapabilityDefault(audioSelection,'music','new-music')
 assert.equal(switched.defaults.music,'new-music')
 assert.equal(switched.defaults.speech_synthesis,'speech')
 assert.equal(switched.exceptions['content:music_generation:tiktok'],'new-music')
@@ -32,4 +32,7 @@ assert.equal(switched.exceptions['content:music'],'new-music')
 assert.equal(switched.exceptions['content:tts_generation'],'speech')
 assert.equal(switched.exceptions['content:music_generation:instagram'],'other')
 assert.equal(audioSelection.exceptions['content:music_generation:tiktok'],'old-music','selection remains immutable until draft save')
-console.log('PASS: Stability default switches MiniMax music overrides together and preserves speech, unrelated suppliers and the previous selection')
+assert.deepEqual(selectCapabilityDefault(switched,'music','old-music'),audioSelection)
+assert.equal(assertMediaModel('music_generation',{protocol:'cn_gateway',definition:ARK_MUSIC_PRESET}).gatewayTask,'music_generation')
+assert.throws(()=>assertMediaModel('music',{protocol:'cn_gateway',definition:{...ARK_MUSIC_PRESET,maxRetries:1}}),/zero submission retries/)
+console.log('PASS: music defaults switch both ways and preserve speech, independent overrides and the previous selection')

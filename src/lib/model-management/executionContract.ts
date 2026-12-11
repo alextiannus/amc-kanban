@@ -19,12 +19,15 @@ export const MEDIA_RULES:Record<string,{capability:string;protocols:string[];inp
  speech_synthesis:{capability:'speech_synthesis',protocols:['minimax'],inputs:['audio_output']},
  tts_generation:{capability:'speech_synthesis',protocols:['minimax'],inputs:['audio_output']},
  tts:{capability:'speech_synthesis',protocols:['minimax'],inputs:['audio_output']},
- music:{capability:'music',protocols:['minimax','stability'],inputs:['audio_output']},
- music_generation:{capability:'music',protocols:['minimax','stability'],inputs:['audio_output']},
+ music:{capability:'music',protocols:['minimax','stability','cn_gateway'],inputs:['audio_output'],gatewayTask:'music_generation'},
+ music_generation:{capability:'music',protocols:['minimax','stability','cn_gateway'],inputs:['audio_output'],gatewayTask:'music_generation'},
 }
 export function mediaRule(task:string){const rule=MEDIA_RULES[task];if(!rule)throw new Error('Unknown media task: '+task);return rule}
 export function assertMediaModel(task:string,model:any){
  const rule=mediaRule(task),d=model.definition
+ if(rule.capability==='music'&&model.protocol==='cn_gateway'&&(d?.modelName!=='doubao-seed-audio-1-5-261128'||d?.maxRetries!==0)){
+  throw new Error('Gateway music requires Seed Audio 1.5 and zero submission retries')
+ }
  if(model.protocol==='baidu_qianfan_seedance'){
   if(d?.qianfanApi!==undefined&&!['v2_fire','fire2'].includes(d.qianfanApi))throw new Error('Invalid Qianfan API')
   if(d?.qianfanApi==='fire2')throw new Error('Fire2 is available for historical queries only; create a new V2 plan to submit remaining segments. Existing media is preserved.')

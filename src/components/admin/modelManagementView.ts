@@ -23,14 +23,14 @@ export function groupIssues(issues:string[]){
  }
  return [...groups.values()].sort((a,b)=>a.category.localeCompare(b.category))
 }
-/** Switch the music default and old MiniMax music overrides in one saved draft. */
-export function selectCapabilityDefault(selection:any,capability:string,id:string,models:any[],connections:any[]){
+/** Keep music routes that follow the old default together in the same draft. */
+export function selectCapabilityDefault(selection:any,capability:string,id:string){
  const defaults={...selection.defaults},exceptions={...selection.exceptions}
  if(id)defaults[capability]=id;else delete defaults[capability]
- const protocol=(modelId:string)=>connections.find(c=>c.id===models.find(m=>m.id===modelId)?.connectionId)?.protocol
- if(capability==='music'&&protocol(id)==='stability'){
+ const previous=selection.defaults.music
+ if(capability==='music'&&id&&previous&&previous!==id){
   for(const [key,value]of Object.entries(exceptions)){
-   if(['music','music_generation'].includes(key.split(':')[1])&&protocol(String(value))==='minimax')exceptions[key]=id
+   if(['music','music_generation'].includes(key.split(':')[1])&&value===previous)exceptions[key]=id
   }
  }
  return {...selection,defaults,exceptions}

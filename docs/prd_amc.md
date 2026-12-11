@@ -227,9 +227,9 @@ MM 015b218、Kanban 4837b3ee 和 Content ae3f73d 已部署；东北人餐厅正�
 
 脚本类型标签（已实现，待生产验收）：探店型、老板出镜型、剧情型、产品展示型使用同一规范词典的script_type分类和现有创意标签绑定；独立显示与筛选，与品牌卖点关键词分开，也不混入产品/卖点自动拆解。创意库允许选择已有类型及新增简短类型，人工确认后标注；不按标题猜测或批量改写历史脚本，原有video/copy格式与脚本正文不变。
 
-## Stable Audio music integration (implemented locally; deployment pending)
+## 背景音乐模型切换
 
-The unified model catalog supports the stability protocol at https://api.stability.ai with model stable-audio-3, music/audio_output capabilities, 600000 ms timeout and zero submission retries. Credentials use encrypted ModelConnection versions in /admin. Choosing Stability as the music default also replaces MiniMax music task exceptions in the same draft; validated publication activates it. Existing MiniMax speech and historical music remain compatible. Content persists async generation IDs and secret-free original profiles, resumes query-only retrieval after restarts, measures MP3 duration and checkpoints paid bytes before OBS upload. Explicit provider rejections retain reviewed error codes and sanitized diagnostics; ambiguous submissions require operator reconciliation and never enable automatic resubmission.
+统一模型后台的音乐默认项可选择 Stable Audio 3 或通过 CN Gateway 接入的豆包 Seed-Audio 1.5。原默认项和跟随它的音乐任务例外在同一草稿更新，发布后仅用于新的配乐请求。Content 复用已有配乐，保存生成任务 ID 和原连接引用，按原供应商恢复在途任务。涉及已付费的音频交付失败时，只取回已生成的结果。默认选择保持 Stable Audio 3，豆包选项上线前需完成测试环境验收。
 
 Background-music assembly recovery (implemented locally; deployment and production acceptance pending): basic-video assembly defaults to backgroundMusicMode=required. After music failure, a user may explicitly choose off to assemble completed video and existing narration without background music. The mode is persisted in assembly snapshots and output metadata and inherited by retries and language versions; omitted historical values mean required. This choice leaves ambiguous paid music checkpoints unchanged. Assembly failures before a job exists can be retried against current completed media. Reassembly preserves existing downloadable results until replacement succeeds and never regenerates completed video or existing narration.
 
