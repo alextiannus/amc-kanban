@@ -14,7 +14,9 @@ assert.equal(rows[1]['计入用户数2000'],undefined);assert.equal(rows[1]['订
 const expired=userRows([{id:'u'}],[{id:'a',name:'A',ownerId:'u',subscriptions:[{status:'ACTIVE',feeWaived:false,totalDueUsd:100,paidAt:new Date('2026-01-01'),createdAt:new Date('2026-01-01'),contractEndDate:new Date('2026-02-01')}]}],now)[0]
 assert.equal(expired['在服标记'],null);assert.equal(expired['用户状态'],null)
 const ordered=orderRows([{id:'s',brand:{name:'A'},createdAt:now,currency:'USD',totalDueUsd:100,durationMonths:3}], [{id:'r',paidAt:now,receivedCents:10900,order:{currency:'SGD'}}])
-assert.equal(ordered.length,2);assert.equal(ordered[0]['实收净回款'],undefined);assert.equal(ordered[1]['AMC服务费收入(计入)'],undefined)
+assert.equal(ordered.length,2);assert.equal(ordered[0]['报价未税金额'],100);assert.equal(ordered[0]['应收金额'],undefined);
+assert.equal(orderRows([{id:'waived',brand:{name:'A'},createdAt:now,currency:'SGD',totalDueUsd:100,durationMonths:3,feeWaived:true}],[])[0]['报价未税金额'],undefined);
+assert.equal(ordered[0]['实收净回款'],undefined);assert.equal(ordered[1]['AMC服务费收入(计入)'],undefined)
 assert.deepEqual(ordered[0]['计入2100份'],['测试期不计入'])
 assert.equal(orderRows([], [{paidAt:null,receivedCents:100,order:{currency:'USD'}}]).length,0)
 const old=[{id:'rec1',fields:{'用户ID':'u','品牌/门店名称':'Old','备注':'人工审批'}}]

@@ -45,7 +45,10 @@ export function orderRows(subscriptions:any[],receipts:any[]):Row[]{
     if(!sub.brand)continue
     const row:Row={'合同/订单号':`amc:subscription:${sub.id}`,'客户品牌':sub.brand.name,'周期月数':sub.durationMonths}
     // Legacy totalDueUsd is a historical quote field; never promote it to actual receipts.
-    if(sub.currency==='USD'){row['币种']=['USD'];row['应收金额']=sub.totalDueUsd}
+    if(['USD','SGD'].includes(sub.currency)){
+      row['币种']=[sub.currency]
+      if(!sub.feeWaived)row['报价未税金额']=sub.totalDueUsd
+    }
     if(sub.createdAt<new Date('2027-01-01T00:00:00+08:00'))row['计入2100份']=['测试期不计入']
     rows.push(row)
   }

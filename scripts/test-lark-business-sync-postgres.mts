@@ -8,7 +8,7 @@ const user=await prisma.user.create({data:{email:'lark-sync-fixture@example.inva
 const brand=await prisma.brand.create({data:{name:'Fixture brand',ownerId:user.id}})
 const ledgers=new Map<string,Map<string,Record<string,unknown>>>(Object.values(TABLES).map(t=>[t,new Map()]))
 let fetches=0,unknown=false,loseCreate=false
-const fields:Record<string,string>={'用户ID':'text','品牌/门店名称':'text','用户状态':'select','在服标记':'select','市场':'select','到期日期':'datetime','合同/订单号':'text','客户品牌':'text','周期月数':'number','币种':'select','应收金额':'number','计入2100份':'select','首笔到账日期':'datetime'}
+const fields:Record<string,string>={'用户ID':'text','品牌/门店名称':'text','用户状态':'select','在服标记':'select','市场':'select','到期日期':'datetime','合同/订单号':'text','客户品牌':'text','周期月数':'number','币种':'select','报价未税金额':'number','计入2100份':'select','首笔到账日期':'datetime'}
 globalThis.fetch=async(url,init)=>{
  fetches++;const u=new URL(String(url)),table=u.pathname.split('/tables/')[1]?.split('/')[0],ledger=ledgers.get(table)!
  let data:any
