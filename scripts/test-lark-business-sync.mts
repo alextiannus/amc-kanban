@@ -27,3 +27,8 @@ assert.equal(planUpserts([{id:'rec1',fields:{...desired[0],'备注':'保持'}}],
 assert.throws(()=>planUpserts([...old,...old],desired,'用户ID'),/DUPLICATE/)
 assert.throws(()=>planUpserts([], [...desired,...desired],'用户ID'),/DUPLICATE/)
 console.log('Lark business sync: schedule, evidence boundaries, duplicate protection and manual-field preservation passed')
+
+const active={id:'s-paid',status:'ACTIVE',feeWaived:false,totalDueUsd:100,paidAt:new Date('2026-01-01'),createdAt:new Date('2026-01-01'),contractEndDate:new Date('2027-02-01')}
+const paidBrand=[{id:'a',name:'A',ownerId:'u',subscriptions:[active]}]
+assert.equal(userRows([{id:'u'}],paidBrand,now)[0]['用户状态'],null,'Admin activation timestamp is not a payment receipt')
+assert.deepEqual(userRows([{id:'u'}],paidBrand,now,[{paidAt:new Date('2026-01-01'),expectedCents:10900,receivedCents:10900,order:{orderType:'brand_subscription',orderId:'s-paid'}}])[0]['用户状态'],['付费在服'])

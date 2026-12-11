@@ -76,7 +76,7 @@ async function snapshot(cutoff:Date){
     const users=await tx.user.findMany({where:{type:'HUMAN',createdAt:{lt:cutoff}},select:{id:true,country:true}})
     const brands=await tx.brand.findMany({where:{createdAt:{lt:cutoff}},select:{id:true,name:true,ownerId:true,owners:{select:{userId:true}},subscriptions:{where:{createdAt:{lt:cutoff},id:{notIn:ignoredHistoricalSubscriptionIds}},orderBy:{createdAt:'desc'},select:{id:true,status:true,feeWaived:true,totalDueUsd:true,paidAt:true,createdAt:true,contractEndDate:true,trialStartsAt:true,trialEndsAt:true}}}})
     const subscriptions=await tx.brandSubscription.findMany({where:{createdAt:{lt:cutoff},id:{notIn:ignoredHistoricalSubscriptionIds}},select:{id:true,createdAt:true,currency:true,feeWaived:true,totalDueUsd:true,durationMonths:true,brand:{select:{name:true}}}})
-    const receipts=await tx.paymentReceipt.findMany({where:{paidAt:{lt:cutoff}},select:{id:true,paidAt:true,receivedCents:true,order:{select:{currency:true}}}})
+    const receipts=await tx.paymentReceipt.findMany({where:{paidAt:{lt:cutoff}},select:{id:true,paidAt:true,expectedCents:true,receivedCents:true,order:{select:{currency:true,orderType:true,orderId:true}}}})
     return {users,brands,subscriptions,receipts}
   },{isolationLevel:'RepeatableRead',timeout:30000})
 }
@@ -116,7 +116,7 @@ export async function runBusinessSync(trigger:'scheduled'|'manual'='scheduled',c
       // Current valid ledger snapshot, with a consistent explicit cutoff; no invented historical state.
       const cutoff=new Date(),source=await snapshot(cutoff)
       summary.cutoff=cutoff.toISOString()
-      summary.tables={users:await applyRows(c,api,TABLES.users,'用户ID',userRows(source.users,source.brands,cutoff),runId),orders:await applyRows(c,api,TABLES.orders,'合同/订单号',orderRows(source.subscriptions,source.receipts),runId)}
+      summary.tables={users:await applyRows(c,api,TABLES.users,'用户ID',userRows(source.users,source.brands,cutoff,source.receipts),runId),orders:await applyRows(c,api,TABLES.orders,'合同/订单号',orderRows(source.subscriptions,source.receipts),runId)}
       summary={...summary,state:'SUCCEEDED',verified:true}
       await c.query('UPDATE "LarkBusinessSyncRun" SET state=$1,"finishedAt"=NOW(),summary=$2 WHERE id=$3',['SUCCEEDED',summary,runId])
       await c.query('UPDATE "LarkBusinessSync" SET "lastRun"=$1,"nextRunAt"=$2,"updatedAt"=NOW() WHERE id=$3',[summary,nextRun(clock),'default'])

@@ -10,8 +10,9 @@ export function nextRun(now:Date) {
 }
 export const businessDate=(now:Date)=>singaporeDate(new Date(new Date(`${singaporeDate(now)}T00:00:00+08:00`).getTime()-1))
 export const text=(v:unknown):string=>typeof v==='string'?v:Array.isArray(v)?v.map(x=>typeof x==='string'?x:(x as any)?.text||'').join(''):''
-export function userRows(users:any[],brands:any[],now:Date):Row[] {
+export function userRows(users:any[],brands:any[],now:Date,receipts:any[]=[]):Row[] {
   const rows:Row[]=[]
+  const confirmed=new Set(receipts.filter(r=>r.paidAt&&r.receivedCents>0&&r.receivedCents===r.expectedCents&&r.order?.orderType==='brand_subscription').map(r=>r.order.orderId))
   for(const user of users){
     const owned=brands.filter(b=>b.ownerId===user.id||b.owners?.some((o:any)=>o.userId===user.id))
     // Explicit user key, then brand key: distinct brands never overwrite one another.
@@ -19,7 +20,7 @@ export function userRows(users:any[],brands:any[],now:Date):Row[] {
       const row:Row={'用户ID':brand?`amc:user:${user.id}:brand:${brand.id}`:`amc:user:${user.id}`}
       if(brand)row['品牌/门店名称']=brand.name
       const subs=(brand?.subscriptions||[]).filter((s:any)=>s.createdAt<=now)
-      const paid=subs.find((s:any)=>s.status==='ACTIVE'&&!s.feeWaived&&s.totalDueUsd>0&&s.paidAt&&s.paidAt<=now&&(!s.contractEndDate||s.contractEndDate>now))
+      const paid=subs.find((s:any)=>confirmed.has(s.id)&&s.status==='ACTIVE'&&!s.feeWaived&&s.totalDueUsd>0&&s.paidAt&&s.paidAt<=now&&(!s.contractEndDate||s.contractEndDate>now))
       const trial=subs.find((s:any)=>s.status==='ACTIVE'&&s.trialStartsAt&&s.trialStartsAt<=now&&s.trialEndsAt>now)
       if(paid){row['用户状态']=['付费在服'];row['在服标记']=['在服']}
       else if(trial)row['用户状态']=['试用']

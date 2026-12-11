@@ -14,7 +14,7 @@
 
 目标Base `MkwDbhd4ga15w5sDOs4lnVBWgde`。本轮核对字典12条与9表结构，不修改口径及2027目标。每次同步先核对目标字段/选项，读取完整分页、检查唯一键，最多200条串行写入，统一读回比较全部来源字段。日期和来源数量保存在服务端运行回执。
 
-- 用户与品牌 `tbljwxHGtPcDWWGi`：主键`amc:user:<User.id>:brand:<Brand.id>`，无品牌用户为`amc:user:<User.id>`；从BrandOwner及legacy ownerId读取真实所有关系。写用户ID、品牌名称、明确SG/MY的用户市场；无订阅标注册未付费，有有效trial日期标试用，有ACTIVE且paidAt证据、非豁免且未过期标付费在服。活跃度、首次使用、订阅KPI档位、2000用户目标、存活及内容达标没有证据不自动填。多人同品牌多行；用户数必须按User.id去重，不按行数或品牌数计数。
+- 用户与品牌 `tbljwxHGtPcDWWGi`：主键`amc:user:<User.id>:brand:<Brand.id>`，无品牌用户为`amc:user:<User.id>`；从BrandOwner及legacy ownerId读取真实所有关系。写用户ID、品牌名称、明确SG/MY的用户市场；无订阅标注册未付费，有有效trial日期标试用，有ACTIVE、非豁免、未过期，且关联brand_subscription订单存在expectedCents=receivedCents>0的已到账PaymentReceipt才标付费在服；paidAt可由管理员激活写入，单独不作实付证明。活跃度、首次使用、订阅KPI档位、2000用户目标、存活及内容达标没有证据不自动填。多人同品牌多行；用户数必须按User.id去重，不按行数或品牌数计数。
 - 订单与回款 `tblw9WaDQZFNrNyn`：订阅主键`amc:subscription:<id>`，真实品牌名称、周期、明确USD/SGD币种及非豁免订阅的已保存未税报价；totalDueUsd为既有报价构造器的未税小计来源，不据其命名推定美元。不写应收、开票或实收净回款，豁免不报应收。PaymentReceipt已到账且receivedCents不为空时主键`amc:receipt:<id>`，记录币种与到账日期，暂不将含税gross作为净回款。2027以前统一测试期不计入2100份；以后也不在缺少成交份数/市场/渠道依据时自动计入。历史明确排除的订阅沿用既有排除清单。
 - 渠道、续约、投流增值、激励、主理人补贴和目标实绩：现有数据尚不形成完整权威映射，保留人工维护，不拿空表证明零业务。尚未读取ERP财务收据或退款明细，因此不宣称财务覆盖完整。
 
