@@ -22,7 +22,7 @@ async function owner(c:PoolClient,row:any){
   if(!u||u.status!=='ACTIVE'||u.role!=='ADMIN'||u.type!=='HUMAN'||u.authVersion!==row.authVersion)throw Error('SYNC_OWNER_AUTHORIZATION_REVOKED')
 }
 export async function syncStatus(){
-  const rows=await prisma.$queryRaw`SELECT "enabled","baseToken","ownerId","appId","expiresAt","nextRunAt","lastRun","deviceExpiresAt",("tokenCipher" IS NOT NULL) AS connected FROM "LarkBusinessSync" WHERE id='default'`
+  const rows=await prisma.$queryRaw`SELECT "authorizationPending","enabled","baseToken","ownerId","appId","expiresAt","nextRunAt","lastRun","deviceExpiresAt",("tokenCipher" IS NOT NULL) AS connected FROM "LarkBusinessSync" WHERE id='default'`
   const runs=await prisma.$queryRaw`SELECT * FROM "LarkBusinessSyncRun" ORDER BY "startedAt" DESC LIMIT 10`
   return {schedule:'02:00',timezone:'Asia/Singapore',config:rows[0]||null,runs}
 }
@@ -32,8 +32,8 @@ export async function connectSync(actor:{userId:string;authVersion:number},brand
     if(!brand?.larkAppId||!brand.larkAppSecret)throw Error('LARK_APPLICATION_NOT_CONFIGURED')
     const secret=brand.larkAppSecret.startsWith('v1.')?decryptSecret(brand.larkAppSecret):brand.larkAppSecret
     const device=await deviceRequest(brand.larkAppId,secret)
-    await c.query(`INSERT INTO "LarkBusinessSync" (id,"baseToken","ownerId","authVersion","appId","appSecretCipher","deviceCipher","deviceExpiresAt","nextRunAt") VALUES ('default',$1,$2,$3,$4,$5,$6,$7,$8)
-      ON CONFLICT(id) DO UPDATE SET enabled=FALSE,"ownerId"=EXCLUDED."ownerId","authVersion"=EXCLUDED."authVersion","appId"=EXCLUDED."appId","appSecretCipher"=EXCLUDED."appSecretCipher","deviceCipher"=EXCLUDED."deviceCipher","deviceExpiresAt"=EXCLUDED."deviceExpiresAt","tokenCipher"=NULL,"expiresAt"=NULL,"updatedAt"=NOW()`,[BASE_TOKEN,actor.userId,actor.authVersion,brand.larkAppId,encryptSecret(secret),encryptSecret(device.deviceCode),new Date(Date.now()+device.expiresIn*1000),nextRun(new Date())])
+    await c.query(`INSERT INTO "LarkBusinessSync" ("authorizationPending",id,"baseToken","ownerId","authVersion","appId","appSecretCipher","deviceCipher","deviceExpiresAt","nextRunAt") VALUES (TRUE,'default',$1,$2,$3,$4,$5,$6,$7,$8)
+      ON CONFLICT(id) DO UPDATE SET "authorizationPending"=TRUE,enabled=FALSE,"ownerId"=EXCLUDED."ownerId","authVersion"=EXCLUDED."authVersion","appId"=EXCLUDED."appId","appSecretCipher"=EXCLUDED."appSecretCipher","deviceCipher"=EXCLUDED."deviceCipher","deviceExpiresAt"=EXCLUDED."deviceExpiresAt","tokenCipher"=NULL,"expiresAt"=NULL,"updatedAt"=NOW()`,[BASE_TOKEN,actor.userId,actor.authVersion,brand.larkAppId,encryptSecret(secret),encryptSecret(device.deviceCode),new Date(Date.now()+device.expiresIn*1000),new Date()])
     return {verificationUrl:device.url,expiresIn:device.expiresIn}
   })
 }
@@ -53,7 +53,6 @@ export async function pollSyncAuthorization(){
     await owner(c,row)
     let credentials:any
     if(row.deviceCipher){
-      if(new Date(row.deviceExpiresAt).getTime()<Date.now())throw Error('LARK_AUTHORIZATION_EXPIRED')
       credentials=await exchange(row.appId,decryptSecret(row.appSecretCipher),{grant_type:'urn:ietf:params:oauth:grant-type:device_code',device_code:decryptSecret(row.deviceCipher)})
       if(!credentials)return {connected:false,pending:true}
       // A device grant is single-use. Persist successful tokens before any
@@ -68,12 +67,12 @@ export async function pollSyncAuthorization(){
     if(!credentials.refresh_token)throw Error('LARK_OFFLINE_AUTHORIZATION_REQUIRED')
     const identity=await new LarkProvider().identity(credentials.access_token)
     await new BusinessBase(credentials.access_token).fields(TABLES.users)
-    await c.query('UPDATE "LarkBusinessSync" SET "tokenCipher"=$1,enabled=TRUE,"nextRunAt"=$2,"updatedAt"=NOW() WHERE id=$3',[encryptSecret(JSON.stringify({...credentials,openId:identity.open_id})),nextRun(new Date()),'default'])
+    await c.query('UPDATE "LarkBusinessSync" SET "tokenCipher"=$1,"authorizationPending"=FALSE,enabled=TRUE,"nextRunAt"=$2,"updatedAt"=NOW() WHERE id=$3',[encryptSecret(JSON.stringify({...credentials,openId:identity.open_id})),new Date(),'default'])
     await prisma.auditLog.create({data:{actorId:row.ownerId,actorType:'HUMAN',action:'LARK_BUSINESS_SYNC_CONNECTED',resourceType:'LarkBusinessSync',resourceId:BASE_TOKEN,newValue:{appId:row.appId,openId:identity.open_id}}})
     return {connected:true}
   })
 }
-export async function setSyncEnabled(enabled:boolean){return locked(async c=>{await c.query('UPDATE "LarkBusinessSync" SET enabled=$1,"updatedAt"=NOW() WHERE id=$2',[enabled,'default']);return {enabled}})}
+export async function setSyncEnabled(enabled:boolean){return locked(async c=>{await c.query('UPDATE "LarkBusinessSync" SET enabled=$1,"authorizationPending"=FALSE,"updatedAt"=NOW() WHERE id=$2',[enabled,'default']);return {enabled}})}
 
 const gaps=[
   '渠道伙伴、销售归属、主理人补贴、激励核定：AMC无已核实映射，保留人工维护。',
@@ -142,10 +141,26 @@ export async function runBusinessSync(trigger:'scheduled'|'manual'='scheduled',c
     }
   })
 }
+// Completion is driven by the user approving in Lark, never by a chat reply.
+// The due timestamp survives a restart between token persistence and first sync.
+export async function processBusinessSyncTick(clock=new Date()){
+  const rows=await prisma.$queryRaw`SELECT enabled,"authorizationPending",("deviceCipher" IS NOT NULL) AS pending,("tokenCipher" IS NOT NULL) AS stored,"deviceExpiresAt" FROM "LarkBusinessSync" WHERE id='default'`
+  const row=rows[0]
+  if(!row)return {state:'DISABLED'}
+  let runClock=clock
+  if(!row.enabled&&row.authorizationPending){
+    if(!row.pending&&!row.stored)return {state:'AUTHORIZATION_REQUIRED'}
+    if(row.pending&&(!row.deviceExpiresAt||new Date(row.deviceExpiresAt)<=clock))return {state:'AUTHORIZATION_EXPIRED'}
+    const authorization=await pollSyncAuthorization()
+    if(!authorization?.connected)return {state:'AUTHORIZATION_PENDING'}
+    runClock=new Date(Math.max(clock.getTime(),Date.now()))
+  }
+  return runBusinessSync('scheduled',runClock)
+}
 export function startBusinessSyncWorker(){
   if(state.businessSyncTimer)return
   const tick=async()=>{if(state.businessSyncRunning)return;state.businessSyncRunning=true
-    try{await runBusinessSync()}catch{console.warn('[AMC Lark business sync] worker unavailable; retry next minute')}
+    try{await processBusinessSyncTick()}catch{console.warn('[AMC Lark business sync] worker unavailable; retry next minute')}
     finally{state.businessSyncRunning=false}}
   state.businessSyncTimer=setInterval(()=>void tick(),60000);state.businessSyncTimer.unref();void tick()
 }
