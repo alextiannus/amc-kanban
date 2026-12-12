@@ -49,16 +49,26 @@ async function accessToken(c:PoolClient,row:any){
 }
 export async function pollSyncAuthorization(){
   return locked(async c=>{
-    const row=await config(c);if(!row?.deviceCipher)return {connected:!!row?.tokenCipher}
+    const row=await config(c);if(!row)return {connected:false}
     await owner(c,row)
-    if(new Date(row.deviceExpiresAt).getTime()<Date.now())throw Error('LARK_AUTHORIZATION_EXPIRED')
-    const d=await exchange(row.appId,decryptSecret(row.appSecretCipher),{grant_type:'urn:ietf:params:oauth:grant-type:device_code',device_code:decryptSecret(row.deviceCipher)})
-    if(!d)return {connected:false,pending:true}
-    // Verify that this is a personal credential with real access to the exact destination.
-    const identity=await new LarkProvider().identity(d.access_token)
-    await new BusinessBase(d.access_token).fields(TABLES.users)
-    await saveToken(c,{...d,openId:identity.open_id})
-    await c.query('UPDATE "LarkBusinessSync" SET enabled=TRUE,"nextRunAt"=$1 WHERE id=$2',[nextRun(new Date()),'default'])
+    let credentials:any
+    if(row.deviceCipher){
+      if(new Date(row.deviceExpiresAt).getTime()<Date.now())throw Error('LARK_AUTHORIZATION_EXPIRED')
+      credentials=await exchange(row.appId,decryptSecret(row.appSecretCipher),{grant_type:'urn:ietf:params:oauth:grant-type:device_code',device_code:decryptSecret(row.deviceCipher)})
+      if(!credentials)return {connected:false,pending:true}
+      // A device grant is single-use. Persist successful tokens before any
+      // separate identity/schema call, so a transient validation failure is recoverable.
+      await saveToken(c,credentials)
+    }else{
+      if(!row.tokenCipher)return {connected:false}
+      if(row.enabled)return {connected:true}
+      await accessToken(c,row)
+      credentials=JSON.parse(decryptSecret((await config(c)).tokenCipher))
+    }
+    if(!credentials.refresh_token)throw Error('LARK_OFFLINE_AUTHORIZATION_REQUIRED')
+    const identity=await new LarkProvider().identity(credentials.access_token)
+    await new BusinessBase(credentials.access_token).fields(TABLES.users)
+    await c.query('UPDATE "LarkBusinessSync" SET "tokenCipher"=$1,enabled=TRUE,"nextRunAt"=$2,"updatedAt"=NOW() WHERE id=$3',[encryptSecret(JSON.stringify({...credentials,openId:identity.open_id})),nextRun(new Date()),'default'])
     await prisma.auditLog.create({data:{actorId:row.ownerId,actorType:'HUMAN',action:'LARK_BUSINESS_SYNC_CONNECTED',resourceType:'LarkBusinessSync',resourceId:BASE_TOKEN,newValue:{appId:row.appId,openId:identity.open_id}}})
     return {connected:true}
   })

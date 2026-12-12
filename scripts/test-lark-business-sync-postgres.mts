@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {prisma} from '../src/lib/prisma'
-import {encryptSecret} from '../src/lib/model-management/secrets'
-import {runBusinessSync} from '../src/lib/lark-business-sync/service'
+import {encryptSecret,decryptSecret} from '../src/lib/model-management/secrets'
+import {runBusinessSync,pollSyncAuthorization} from '../src/lib/lark-business-sync/service'
 import {TABLES} from '../src/lib/lark-business-sync/contract'
 process.env.MODEL_CONFIG_ENCRYPTION_KEY='1'.repeat(64)
 const user=await prisma.user.create({data:{email:'lark-sync-fixture@example.invalid',password:'fixture',role:'ADMIN',country:'SG'}})
@@ -41,5 +41,23 @@ assert.equal((await runBusinessSync('manual')).state,'UNKNOWN')
 const blocked=await runBusinessSync('manual');assert.equal(blocked.error,'LARK_UNKNOWN_CREATE_REQUIRES_RECONCILIATION');assert.equal(ledgers.get(TABLES.users)!.size,2)
 await prisma.user.update({where:{id:user.id},data:{status:'SUSPENDED'}})
 const before=fetches,revoked=await runBusinessSync('manual');assert.equal(revoked.error,'SYNC_OWNER_AUTHORIZATION_REVOKED');assert.equal(fetches,before)
+await prisma.user.update({where:{id:user.id},data:{status:'ACTIVE'}})
+await prisma.$executeRaw`UPDATE "LarkBusinessSync" SET enabled=FALSE,"tokenCipher"=NULL,"expiresAt"=NULL,"deviceCipher"=${encryptSecret('fixture-device-code')},"deviceExpiresAt"=${new Date(Date.now()+600000)} WHERE id='default'`
+const dataFetch=globalThis.fetch;let tokenRequests=0,failSchema=true
+const authReply=()=>new Response(JSON.stringify({access_token:'fixture-access',refresh_token:'fixture-refresh',expires_in:7200,token_type:'Bearer'}))
+globalThis.fetch=async(url,init)=>{
+ const path=new URL(String(url)).pathname
+ if(path==='/oauth/v3/token'){tokenRequests++;return authReply()}
+ if(path==='/open-apis/authen/v1/user_info')return new Response(JSON.stringify({code:0,data:{open_id:'fixture-open-id'}}))
+ if(path.endsWith('/fields')&&failSchema){failSchema=false;return new Response(JSON.stringify({code:99991672}),{status:403})}
+ return dataFetch(url,init)
+}
+await assert.rejects(pollSyncAuthorization())
+const [saved]:any[]=await prisma.$queryRaw`SELECT "tokenCipher","deviceCipher",enabled FROM "LarkBusinessSync" WHERE id='default'`
+assert.equal(saved.deviceCipher,null);assert.equal(saved.enabled,false)
+assert.equal(JSON.parse(decryptSecret(saved.tokenCipher)).refresh_token,'fixture-refresh')
+assert.equal(saved.tokenCipher.includes('fixture-refresh'),false)
+assert.equal((await pollSyncAuthorization())?.connected,true)
+assert.equal(tokenRequests,1,'Failed schema validation reuses encrypted tokens instead of consuming a device grant twice')
 console.log('PostgreSQL sync: persistence, idempotency, schedule, unknown-write reconciliation, preserved manual fields and revocation passed')
 await prisma.$disconnect();process.exit(0)
