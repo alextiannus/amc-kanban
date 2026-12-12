@@ -2506,6 +2506,7 @@ model PaymentReceipt {
 
 // Dedicated administrator-owned personal Lark connection; never a merchant connection.
 model LarkBusinessSync {
+  authorizationPending Boolean @default(false)
   id String @id @default("default")
   enabled Boolean @default(false)
   baseToken String

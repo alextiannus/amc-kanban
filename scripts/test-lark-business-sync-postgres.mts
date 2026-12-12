@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import {prisma} from '../src/lib/prisma'
 import {encryptSecret,decryptSecret} from '../src/lib/model-management/secrets'
-import {runBusinessSync,pollSyncAuthorization} from '../src/lib/lark-business-sync/service'
+import {runBusinessSync,pollSyncAuthorization,processBusinessSyncTick,setSyncEnabled} from '../src/lib/lark-business-sync/service'
 import {TABLES} from '../src/lib/lark-business-sync/contract'
+const fixtureUrl=new URL(process.env.DATABASE_URL||'')
+assert.equal(fixtureUrl.hostname,'127.0.0.1');assert.equal(fixtureUrl.pathname,'/amc_lark_sync_test','Only the isolated local fixture database is allowed')
 process.env.MODEL_CONFIG_ENCRYPTION_KEY='1'.repeat(64)
 const user=await prisma.user.create({data:{email:'lark-sync-fixture@example.invalid',password:'fixture',role:'ADMIN',country:'SG'}})
 const brand=await prisma.brand.create({data:{name:'Fixture brand',ownerId:user.id}})
@@ -59,5 +61,41 @@ assert.equal(JSON.parse(decryptSecret(saved.tokenCipher)).refresh_token,'fixture
 assert.equal(saved.tokenCipher.includes('fixture-refresh'),false)
 assert.equal((await pollSyncAuthorization())?.connected,true)
 assert.equal(tokenRequests,1,'Failed schema validation reuses encrypted tokens instead of consuming a device grant twice')
+// The background worker must finish a real user approval without a chat callback.
+await prisma.$executeRaw`DELETE FROM "LarkBusinessSyncRun"`
+await prisma.$executeRaw`UPDATE "LarkBusinessSync" SET enabled=FALSE,"authorizationPending"=TRUE,"tokenCipher"=NULL,"expiresAt"=NULL,"deviceCipher"=${encryptSecret('background-device')},"deviceExpiresAt"=${new Date(Date.now()+600000)},"nextRunAt"=${new Date(Date.now()+86400000)} WHERE id='default'`
+const validationFetch=globalThis.fetch;let pendingExchange=true,backgroundWrites=0
+const beforeBackground=tokenRequests
+globalThis.fetch=async(url,init)=>{
+ const path=new URL(String(url)).pathname
+ if(path==='/oauth/v3/token'&&pendingExchange){pendingExchange=false;tokenRequests++;return new Response(JSON.stringify({error:'authorization_pending'}),{status:400})}
+ if(path.endsWith('batch_create')||path.endsWith('batch_update'))backgroundWrites++
+ return validationFetch(url,init)
+}
+assert.equal((await processBusinessSyncTick())?.state,'AUTHORIZATION_PENDING')
+assert.equal(backgroundWrites,0,'No writes before the actual Lark approval')
+const automatic=await processBusinessSyncTick();assert.equal(automatic?.state,'SUCCEEDED')
+assert.equal(tokenRequests-beforeBackground,2)
+assert.equal(ledgers.get(TABLES.users)!.size,3)
+const [connected]:any[]=await prisma.$queryRaw`SELECT enabled,"authorizationPending","nextRunAt" FROM "LarkBusinessSync" WHERE id='default'`
+assert.equal(connected.enabled,true);assert.equal(connected.authorizationPending,false)
+assert(connected.nextRunAt>new Date())
+assert.equal(new Date(connected.nextRunAt).getUTCHours(),18,'Next run is 02:00 Singapore')
+const writesAfterInitial=backgroundWrites
+assert.equal((await processBusinessSyncTick())?.state,'NOT_DUE');assert.equal(backgroundWrites,writesAfterInitial)
+await setSyncEnabled(false)
+const requestsBeforePause=fetches
+assert.equal((await processBusinessSyncTick())?.state,'DISABLED')
+assert.equal(fetches,requestsBeforePause,'An explicitly paused stored connection stays paused')
+await prisma.$executeRaw`UPDATE "LarkBusinessSync" SET enabled=FALSE,"authorizationPending"=TRUE,"tokenCipher"=NULL,"deviceCipher"=${encryptSecret('expired-device')},"deviceExpiresAt"=${new Date(Date.now()-1000)} WHERE id='default'`
+const tokensBeforeExpiry=tokenRequests
+assert.equal((await processBusinessSyncTick())?.state,'AUTHORIZATION_EXPIRED');assert.equal(tokenRequests,tokensBeforeExpiry)
+globalThis.fetch=async(url,init)=>{
+ if(new URL(String(url)).pathname==='/oauth/v3/token'){tokenRequests++;return new Response(JSON.stringify({error:'invalid_grant'}),{status:400})}
+ return validationFetch(url,init)
+}
+await assert.rejects(pollSyncAuthorization(),/LARK_OAUTH_INVALID_GRANT/)
+assert.equal(tokenRequests,tokensBeforeExpiry+1,'Explicit completion uses the provider as the grant authority')
+console.log('Background authorization: real consent gating, automatic initial sync, next 02:00, manual pause and expiry passed')
 console.log('PostgreSQL sync: persistence, idempotency, schedule, unknown-write reconciliation, preserved manual fields and revocation passed')
 await prisma.$disconnect();process.exit(0)
